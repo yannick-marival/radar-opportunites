@@ -100,3 +100,10 @@ def test_rotation_index_from_older_longer_list_is_normalised(monkeypatch, capsys
     assert "2 requêtes sur 8 (index: 4)" in capsys.readouterr().out
     assert played == keywords[4:6]
     assert database.get_state("rotation_index") == "6"
+
+
+def test_thirty_results_over_seven_days(monkeypatch):
+    calls = _install(monkeypatch, [[TWEET]])
+    scrapers.scrape_x_duckduckgo("best tool for")
+    assert calls[0]["max_results"] == 30
+    assert calls[0]["timelimit"] == "w"

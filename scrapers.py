@@ -340,7 +340,7 @@ def _ddg_text(ddgs_query: str) -> List[Dict[str, Any]]:
                     ddgs_query,
                     region="wt-wt",
                     safesearch="off",
-                    timelimit="d",  # Dernières 24 heures
+                    timelimit="w",  # 7 derniers jours
                     max_results=config.COLLECTION_LIMITS["duckduckgo"],
                     backend=config.DDG_BACKENDS,
                 ))
@@ -369,7 +369,7 @@ def _ddg_text(ddgs_query: str) -> List[Dict[str, Any]]:
 def scrape_x_duckduckgo(query: str) -> List[Dict[str, Any]]:
     """
     Collecte sur X/Twitter via DuckDuckGo (100% gratuit).
-    Recherche 'site:x.com + mots-clés' avec filtre 24h.
+    Recherche 'site:x.com + mots-clés' sur les 7 derniers jours, 30 résultats max.
     """
     try:
         ddgs_query = f"site:x.com {query}"

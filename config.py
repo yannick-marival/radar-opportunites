@@ -76,7 +76,7 @@ COLLECTION_LIMITS = {
     "tiktok": 10,  # 10 résultats récents par requête
     "instagram": 15,  # 15 posts par hashtag
     "x_twitter": 20,  # 20 tweets récents
-    "duckduckgo": 15  # 15 résultats de recherche
+    "duckduckgo": 30  # 30 résultats de recherche par requête
 }
 
 # Database

@@ -182,6 +182,11 @@ MUTATIONS = [
      'rotation_index = int(database.get_state("rotation_index", "0")) % total_queries',
      'rotation_index = int(database.get_state("rotation_index", "0"))', "tests/test_ddg_backends.py"),
 
+    ("fenêtre 24 h", "scrapers.py",
+     'timelimit="w",  # 7 derniers jours', 'timelimit="d",', "tests/test_ddg_backends.py"),
+    ("15 résultats", "config.py",
+     '"duckduckgo": 30', '"duckduckgo": 15', "tests/test_ddg_backends.py"),
+
     # Mode --explain
     ("--explain autorisé en CI", "radar.py",
      'if os.getenv("GITHUB_ACTIONS") == "true" or os.getenv("CI"):', "if False:", "tests/test_explain.py"),
