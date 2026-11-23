@@ -57,3 +57,10 @@ def test_unreadable_qualifier_answer_does_not_mark_post_seen(monkeypatch, conten
                         lambda self, *a, **k: llm_client.LLMResponse(content, "m", "gemini", 0, 0.0))
     assert ai_qualifier.qualify_post(TEXT, "X", "n", post_id="x:10") is None
     assert not database.is_seen("x:10")
+
+
+def test_unreadable_answer_falls_back_to_next_filter_provider(monkeypatch):
+    """Réponse illisible du premier fournisseur: on essaie le suivant de la cascade."""
+    monkeypatch.setenv("FILTER_PROVIDERS", "groq:openai/gpt-oss-20b,groq:openai/gpt-oss-120b")
+    _groq(monkeypatch, ["", "oui"])
+    assert LLMClient().filter(TEXT) is True
