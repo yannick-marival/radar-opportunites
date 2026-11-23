@@ -49,16 +49,39 @@ def build_query_list():
     return all_queries
 
 
+def apify_sources_skipped() -> list:
+    """Sources actives qui demandent Apify alors qu'aucun token n'est configuré."""
+    if config.APIFY_TOKEN:
+        return []
+    skipped = [p for p in ("tiktok", "instagram") if config.platform_enabled(p)]
+    if config.platform_enabled("x") and config.USE_APIFY_X:
+        skipped.append("x (Apify, remplacé par DuckDuckGo)")
+    return skipped
+
+
+def log_apify_status():
+    """Indique clairement dans les logs si les sources Apify sont sautées."""
+    if config.APIFY_TOKEN:
+        print("🔑 Apify: token présent")
+        return
+    skipped = apify_sources_skipped()
+    detail = f" Sources sautées: {', '.join(skipped)}." if skipped else ""
+    print(f"ℹ️ Apify: aucun token (APIFY_TOKEN / APIFY_API_TOKEN), sources Apify ignorées.{detail}"
+          f" X est collecté via DuckDuckGo.")
+
+
 def collect_queries(queries: list) -> list:
-    """Collecte les requêtes sélectionnées sur les plateformes actives seulement."""
+    """Collecte les requêtes sélectionnées sur les plateformes actives seulement.
+    Sans token Apify, TikTok/Instagram sont sautés et X passe par DuckDuckGo."""
     raw_posts = []
+    has_apify = bool(config.APIFY_TOKEN)
     for query_item in queries:
         if query_item["type"] == "keyword":
             keyword = query_item["keyword"]
             print(f"  🔍 Requête: '{keyword}'")
 
             # TikTok (désactivé par défaut, voir config.ENABLED_PLATFORMS)
-            if config.platform_enabled("tiktok"):
+            if config.platform_enabled("tiktok") and has_apify:
                 try:
                     raw_posts.extend(scrapers.scrape_tiktok(keyword))
                 except Exception as e:
@@ -67,7 +90,7 @@ def collect_queries(queries: list) -> list:
             # X (Twitter)
             if config.platform_enabled("x"):
                 try:
-                    if config.USE_APIFY_X:
+                    if config.USE_APIFY_X and has_apify:
                         posts_x = scrapers.scrape_x_apify(keyword)
                     else:
                         posts_x = scrapers.scrape_x_duckduckgo(keyword)
@@ -75,7 +98,8 @@ def collect_queries(queries: list) -> list:
                 except Exception as e:
                     print(f"    ⚠️ X échec: {str(e)[:80]}")
 
-        elif query_item["type"] == "instagram_hashtags" and config.platform_enabled("instagram"):
+        elif (query_item["type"] == "instagram_hashtags" and config.platform_enabled("instagram")
+              and has_apify):
             # Instagram: une seule requête par niche avec tous les hashtags
             hashtags = query_item["niche_config"]["instagram_hashtags"]
             print(f"  📸 Instagram: {len(hashtags)} hashtags")
@@ -117,6 +141,9 @@ def _run_radar(dry_run: bool):
         print(f"   (base utilisée: {config.DB_PATH})\n")
     else:
         print(f"🚀 Démarrage du radar - {start_time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+
+    if not dry_run:
+        log_apify_status()
 
     # Initialisation de la base de données
     print("📊 Initialisation de la base de données...")

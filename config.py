@@ -27,7 +27,9 @@ NICHES = {
 }
 
 # API Keys et Tokens
-APIFY_TOKEN = os.getenv("APIFY_TOKEN", "")
+# Optionnel: sans token, les sources Apify sont sautées (X passe par DuckDuckGo).
+# Les deux noms sont acceptés.
+APIFY_TOKEN = os.getenv("APIFY_TOKEN") or os.getenv("APIFY_API_TOKEN") or ""
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL") or "gemini-2.5-flash"
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")

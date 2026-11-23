@@ -40,10 +40,24 @@ MUTATIONS = [
 
     # X uniquement
     ("TikTok toujours actif", "radar.py",
-     'if config.platform_enabled("tiktok"):', "if True:", "tests/test_platforms.py"),
+     'if config.platform_enabled("tiktok") and has_apify:', "if True:", "tests/test_platforms.py"),
     ("défaut toutes plateformes", "config.py",
      '(os.getenv("ENABLED_PLATFORMS") or "x")', '(os.getenv("ENABLED_PLATFORMS") or "x,tiktok,instagram")',
      "tests/test_platforms.py"),
+
+    # Sans token Apify
+    ("Instagram sans token", "radar.py",
+     """        elif (query_item["type"] == "instagram_hashtags" and config.platform_enabled("instagram")
+              and has_apify):""",
+     """        elif query_item["type"] == "instagram_hashtags" and config.platform_enabled("instagram"):""",
+     "tests/test_apify_absent.py"),
+    ("X via Apify sans token", "radar.py",
+     "if config.USE_APIFY_X and has_apify:", "if config.USE_APIFY_X:", "tests/test_apify_absent.py"),
+    ("pas de log Apify", "radar.py",
+     "    if not dry_run:\n        log_apify_status()\n", "", "tests/test_apify_absent.py"),
+    ("alias APIFY_API_TOKEN ignoré", "config.py",
+     'os.getenv("APIFY_TOKEN") or os.getenv("APIFY_API_TOKEN") or ""', 'os.getenv("APIFY_TOKEN") or ""',
+     "tests/test_apify_absent.py"),
 
     # Niche unique et prompt
     ("requête manquante", "config.py",

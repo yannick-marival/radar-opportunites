@@ -13,6 +13,11 @@ import threading
 
 import pytest
 
+# Avant tout import du projet: config.py appelle load_dotenv() à l'import.
+# Les tests ne doivent jamais charger les vraies clés de .env.
+import dotenv
+dotenv.load_dotenv = lambda *args, **kwargs: False
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 

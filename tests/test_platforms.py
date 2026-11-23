@@ -35,6 +35,7 @@ def test_x_only_never_calls_tiktok_or_instagram(monkeypatch):
 
 def test_reenabling_platforms_uses_kept_code(monkeypatch):
     monkeypatch.setattr(config, "ENABLED_PLATFORMS", {"x", "tiktok", "instagram"})
+    monkeypatch.setattr(config, "APIFY_TOKEN", "apify-test-token")
     calls = _install_spies(monkeypatch)
     radar.collect_queries(radar.build_query_list())
     assert {"scrape_tiktok", "scrape_instagram", "scrape_x_duckduckgo"} <= set(calls)
