@@ -78,6 +78,20 @@ MIN_SCORE = int(os.getenv("MIN_SCORE") or "7")
 MAX_QUERIES_PER_RUN = int(os.getenv("MAX_QUERIES_PER_RUN") or "6")
 MIN_APIFY_CREDIT_PCT = float(os.getenv("MIN_APIFY_CREDIT_PCT") or "10")
 
+# Plateformes actives (séparées par des virgules): x, tiktok, instagram.
+# Par défaut X uniquement. Le code TikTok/Instagram est conservé: pour le
+# réactiver, ENABLED_PLATFORMS=x,tiktok,instagram.
+ENABLED_PLATFORMS = {
+    p.strip().lower()
+    for p in (os.getenv("ENABLED_PLATFORMS") or "x").split(",")
+    if p.strip()
+}
+
+
+def platform_enabled(platform: str) -> bool:
+    """True si la plateforme (x, tiktok, instagram) est active."""
+    return platform.lower() in ENABLED_PLATFORMS
+
 # Apify Actors
 APIFY_ACTORS = {
     "tiktok": "clockworks/free-tiktok-scraper",

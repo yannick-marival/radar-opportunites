@@ -299,8 +299,9 @@ def collect_all_platforms(niche_name: str, niche_config: dict, dry_run: bool = F
 
     all_results = []
 
-    # TikTok
-    for keyword in niche_config["keywords"][:2]:  # Limite à 2 mots-clés pour économiser
+    # TikTok (seulement si actif, voir config.ENABLED_PLATFORMS)
+    tiktok_keywords = niche_config["keywords"][:2] if config.platform_enabled("tiktok") else []
+    for keyword in tiktok_keywords:  # Limite à 2 mots-clés pour économiser
         try:
             results = scrape_tiktok(keyword)
             all_results.extend(results)
@@ -309,16 +310,18 @@ def collect_all_platforms(niche_name: str, niche_config: dict, dry_run: bool = F
             print(f"  ❌ TikTok échoué pour '{keyword}': {str(e)}")
             # Continue avec les autres plateformes
 
-    # Instagram
-    try:
-        results = scrape_instagram(niche_config["instagram_hashtags"])
-        all_results.extend(results)
-        time.sleep(2)
-    except Exception as e:
-        print(f"  ❌ Instagram échoué: {str(e)}")
+    # Instagram (seulement si actif)
+    if config.platform_enabled("instagram"):
+        try:
+            results = scrape_instagram(niche_config["instagram_hashtags"])
+            all_results.extend(results)
+            time.sleep(2)
+        except Exception as e:
+            print(f"  ❌ Instagram échoué: {str(e)}")
 
     # X/Twitter
-    for keyword in niche_config["keywords"][:2]:
+    x_keywords = niche_config["keywords"][:2] if config.platform_enabled("x") else []
+    for keyword in x_keywords:
         try:
             if config.USE_APIFY_X:
                 results = scrape_x_apify(keyword)

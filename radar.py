@@ -17,7 +17,7 @@ def print_header():
     print("""
 ╔══════════════════════════════════════════════════════╗
 ║  🎯 RADAR D'OPPORTUNITÉS COMMERCIALES               ║
-║     Multi-Plateformes (TikTok, Instagram, X)        ║
+║     X (TikTok/Instagram: voir ENABLED_PLATFORMS)    ║
 ╚══════════════════════════════════════════════════════╝
 """)
 
@@ -36,14 +36,52 @@ def build_query_list():
                 "keyword": keyword,
                 "type": "keyword"
             })
-        # Ajouter aussi les hashtags Instagram comme requête unique
-        all_queries.append({
-            "niche_name": niche_name,
-            "niche_config": niche_config,
-            "keyword": None,
-            "type": "instagram_hashtags"
-        })
+        # Hashtags Instagram comme requête unique (seulement si Instagram actif)
+        if config.platform_enabled("instagram"):
+            all_queries.append({
+                "niche_name": niche_name,
+                "niche_config": niche_config,
+                "keyword": None,
+                "type": "instagram_hashtags"
+            })
     return all_queries
+
+
+def collect_queries(queries: list) -> list:
+    """Collecte les requêtes sélectionnées sur les plateformes actives seulement."""
+    raw_posts = []
+    for query_item in queries:
+        if query_item["type"] == "keyword":
+            keyword = query_item["keyword"]
+            print(f"  🔍 Requête: '{keyword}'")
+
+            # TikTok (désactivé par défaut, voir config.ENABLED_PLATFORMS)
+            if config.platform_enabled("tiktok"):
+                try:
+                    raw_posts.extend(scrapers.scrape_tiktok(keyword))
+                except Exception as e:
+                    print(f"    ⚠️ TikTok échec: {str(e)[:80]}")
+
+            # X (Twitter)
+            if config.platform_enabled("x"):
+                try:
+                    if config.USE_APIFY_X:
+                        posts_x = scrapers.scrape_x_apify(keyword)
+                    else:
+                        posts_x = scrapers.scrape_x_duckduckgo(keyword)
+                    raw_posts.extend(posts_x)
+                except Exception as e:
+                    print(f"    ⚠️ X échec: {str(e)[:80]}")
+
+        elif query_item["type"] == "instagram_hashtags" and config.platform_enabled("instagram"):
+            # Instagram: une seule requête par niche avec tous les hashtags
+            hashtags = query_item["niche_config"]["instagram_hashtags"]
+            print(f"  📸 Instagram: {len(hashtags)} hashtags")
+            try:
+                raw_posts.extend(scrapers.scrape_instagram(hashtags))
+            except Exception as e:
+                print(f"    ⚠️ Instagram échec: {str(e)[:80]}")
+    return raw_posts
 
 
 def run_radar(dry_run: bool = False):
@@ -123,39 +161,7 @@ def run_radar(dry_run: bool = False):
                 )
             else:
                 # Mode production: collecte seulement les requêtes sélectionnées
-                raw_posts = []
-                for query_item in queries:
-                    if query_item["type"] == "keyword":
-                        keyword = query_item["keyword"]
-                        print(f"  🔍 Requête: '{keyword}'")
-
-                        # TikTok
-                        try:
-                            posts_tiktok = scrapers.scrape_tiktok(keyword)
-                            raw_posts.extend(posts_tiktok)
-                        except Exception as e:
-                            print(f"    ⚠️ TikTok échec: {str(e)[:80]}")
-
-                        # X (Twitter)
-                        try:
-                            if config.USE_APIFY_X:
-                                posts_x = scrapers.scrape_x_apify(keyword)
-                            else:
-                                posts_x = scrapers.scrape_x_duckduckgo(keyword)
-                            raw_posts.extend(posts_x)
-                        except Exception as e:
-                            print(f"    ⚠️ X échec: {str(e)[:80]}")
-
-                    elif query_item["type"] == "instagram_hashtags":
-                        # Instagram: une seule requête par niche avec tous les hashtags
-                        niche_config = query_item["niche_config"]
-                        hashtags = niche_config["instagram_hashtags"]
-                        print(f"  📸 Instagram: {len(hashtags)} hashtags")
-                        try:
-                            posts_ig = scrapers.scrape_instagram(hashtags)
-                            raw_posts.extend(posts_ig)
-                        except Exception as e:
-                            print(f"    ⚠️ Instagram échec: {str(e)[:80]}")
+                raw_posts = collect_queries(queries)
 
             total_collected += len(raw_posts)
 
