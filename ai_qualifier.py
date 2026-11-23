@@ -1,0 +1,195 @@
+"""
+Qualification IA avec architecture multi-fournisseurs.
+Cascade: FILTER (pré-filtrage) → QUALIFIER (qualification) → AUDITOR (second avis).
+
+RÈGLES NLPD:
+- N'envoie JAMAIS le pseudo de l'auteur aux fournisseurs
+- Seulement le texte du post est transmis
+"""
+import time
+from typing import Optional, Dict, Any
+import config
+import database
+import llm_client
+
+# Client LLM multi-fournisseurs
+_llm_client = None
+
+def _get_llm_client():
+    """Lazy loading du client LLM."""
+    global _llm_client
+    if _llm_client is None:
+        _llm_client = llm_client.LLMClient()
+    return _llm_client
+
+
+def qualify_post(post_text: str, platform: str, niche: str, post_id: str = "") -> Optional[Dict[str, Any]]:
+    """
+    Qualifie un post avec l'architecture multi-fournisseurs et retourne les données structurées.
+
+    Cascade:
+    1. FILTER: Pré-filtrage rapide (Groq) - is_opportunity
+    2. QUALIFIER: Qualification complète (Gemini) - JSON complet
+    3. AUDITOR: Second avis (DeepSeek) - refait le score si >= MIN_SCORE
+
+    Returns:
+        Dict avec les champs de qualification + audit_score/confidence ou None si rejeté
+    """
+    # Pré-filtrage: texte trop court ou vide
+    if not post_text or len(post_text.strip()) < 15:
+        print(f"  ⏭️ Ignoré (texte trop court)")
+        return None
+
+    # Pré-filtrage: déjà en base (ne pas re-qualifier)
+    if post_id and database.opportunity_exists(post_id):
+        print(f"  ⏭️ Ignoré (déjà en base)")
+        return None
+
+    client = _get_llm_client()
+
+    # ÉTAPE 1: FILTER (pré-filtrage rapide)
+    try:
+        is_opportunity = client.filter(post_text)
+
+        # None = erreur (fail closed), False = rejeté explicitement, True = opportunité
+        if is_opportunity is None:
+            print(f"  ❌ FILTER échec (erreur)")
+            # FAIL CLOSED: erreur = on rejette pour retraiter au prochain passage
+            return None
+        elif is_opportunity is False:
+            print(f"  ❌ Rejeté par FILTER")
+            return None
+        # Si True, on continue
+
+    except Exception as e:
+        print(f"  ❌ FILTER exception: {str(e)[:80]}")
+        # FAIL CLOSED: exception = on rejette pour retraiter au prochain passage
+        return None
+
+    # Pause pour rate limiting
+    time.sleep(1)
+
+    # ÉTAPE 2: QUALIFIER (qualification complète)
+    try:
+        result = client.qualify(post_text, platform, niche)
+
+        if not result:
+            print(f"  ❌ QUALIFIER échec")
+            # FAIL CLOSED: pas de qualification = on rejette pour retraiter au prochain passage
+            return None
+
+        # Validation des champs obligatoires
+        required_fields = [
+            "is_opportunity", "score", "niche", "monetization_type",
+            "estimated_value", "summary", "suggested_reply", "dm_closing_script"
+        ]
+
+        if not all(field in result for field in required_fields):
+            print(f"  ❌ Réponse QUALIFIER incomplète (champs manquants)")
+            # FAIL CLOSED: JSON invalide = on rejette pour retraiter au prochain passage
+            return None
+
+        # Filtre strict: rejette si score < 5 ou pas une opportunité
+        if not result.get("is_opportunity") or result.get("score", 0) < 5:
+            print(f"  ❌ Score trop faible ({result.get('score', 0)}/10)")
+            return None
+
+    except Exception as e:
+        print(f"  ❌ QUALIFIER erreur: {str(e)[:80]}")
+        # FAIL CLOSED: erreur = on rejette pour retraiter au prochain passage
+        return None
+
+    # Pause pour rate limiting
+    time.sleep(1)
+
+    # ÉTAPE 3: AUDITOR (second avis si score élevé)
+    if result.get("score", 0) >= config.MIN_SCORE:
+        try:
+            audit_data = client.audit(post_text, platform, niche, result["score"])
+            if audit_data:
+                result.update(audit_data)
+        except Exception as e:
+            print(f"  ⚠️ AUDITOR échec: {str(e)[:80]}")
+            # Continue sans audit (pas bloquant)
+            pass
+
+    return result
+
+
+def process_posts_batch(posts: list, niche_name: str) -> list:
+    """
+    Traite un lot de posts et retourne uniquement les opportunités qualifiées.
+    """
+    opportunities = []
+
+    print(f"\n🤖 Qualification IA de {len(posts)} posts pour '{niche_name}'...")
+
+    for idx, post in enumerate(posts, 1):
+        try:
+            print(f"  [{idx}/{len(posts)}] Analyse en cours...", end="")
+
+            result = qualify_post(
+                post_text=post["text"],
+                platform=post["platform"],
+                niche=niche_name,
+                post_id=post.get("id", "")
+            )
+
+            if result:
+                # Fusion des données du post avec la qualification IA
+                opportunity = {
+                    **post,
+                    **result
+                }
+                opportunities.append(opportunity)
+
+                # Affichage avec audit si disponible
+                score_str = f"Score {result['score']}/10"
+                if result.get("confidence") and result["confidence"] != "unknown":
+                    audit_score = result.get("audit_score", result["score"])
+                    score_str += f" (audit: {audit_score}/10, confiance: {result['confidence']})"
+
+                print(f" ✅ {score_str} - Opportunité retenue")
+            else:
+                print(f" ❌ Rejetée (bruit ou filtré)")
+
+        except Exception as e:
+            print(f" ⚠️ Erreur: {str(e)[:80]}")
+            continue
+
+    print(f"\n  📊 Résultat: {len(opportunities)}/{len(posts)} opportunités qualifiées")
+
+    # Affichage des stats LLM
+    client = _get_llm_client()
+    stats = client.get_stats()
+    print(f"  💰 Coût total: ${stats['total_cost_usd']:.4f}")
+    print(f"  📞 Appels: Filter={stats['calls']['filter']}, Qualifier={stats['calls']['qualifier']}, Auditor={stats['calls']['auditor']}")
+
+    return opportunities
+
+
+if __name__ == "__main__":
+    # Test de qualification avec cascade
+    test_post = """
+    Looking for a video editor who can handle 20 TikTok videos per week for my brand.
+    Budget is $800/month. Need someone who understands trending formats and can work fast.
+    DM me with your portfolio!
+    """
+
+    print("Test de qualification IA avec cascade multi-fournisseurs...")
+    result = qualify_post(test_post, "TikTok", "Montage Vidéo / UGC")
+
+    if result:
+        print(f"\n✅ Opportunité détectée!")
+        print(f"  Score: {result['score']}/10")
+        print(f"  Type: {result['monetization_type']}")
+        print(f"  Valeur: {result['estimated_value']}")
+        print(f"  Résumé: {result['summary']}")
+
+        if result.get("audit_score"):
+            print(f"\n  👁️ AUDIT:")
+            print(f"    Score auditor: {result['audit_score']}/10")
+            print(f"    Confiance: {result['confidence']}")
+            print(f"    Modèle: {result.get('auditor_model', 'N/A')}")
+    else:
+        print("\n❌ Post rejeté (bruit)")

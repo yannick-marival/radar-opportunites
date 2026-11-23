@@ -1,0 +1,286 @@
+"""
+Orchestrateur principal du Radar d'Opportunités Commerciales.
+Coordonne la collecte, qualification, stockage et notification.
+"""
+import argparse
+import sys
+from datetime import datetime
+import config
+import database
+import scrapers
+import ai_qualifier
+import notifier
+
+
+def print_header():
+    """Affiche un header stylisé."""
+    print("""
+╔══════════════════════════════════════════════════════╗
+║  🎯 RADAR D'OPPORTUNITÉS COMMERCIALES               ║
+║     Multi-Plateformes (TikTok, Instagram, X)        ║
+╚══════════════════════════════════════════════════════╝
+""")
+
+
+def build_query_list():
+    """
+    Construit une liste plate de toutes les requêtes (niche, keywords).
+    Utilisé pour la rotation selon MAX_QUERIES_PER_RUN.
+    """
+    all_queries = []
+    for niche_name, niche_config in config.NICHES.items():
+        for keyword in niche_config["keywords"]:
+            all_queries.append({
+                "niche_name": niche_name,
+                "niche_config": niche_config,
+                "keyword": keyword,
+                "type": "keyword"
+            })
+        # Ajouter aussi les hashtags Instagram comme requête unique
+        all_queries.append({
+            "niche_name": niche_name,
+            "niche_config": niche_config,
+            "keyword": None,
+            "type": "instagram_hashtags"
+        })
+    return all_queries
+
+
+def run_radar(dry_run: bool = False):
+    """
+    Exécute un cycle complet du radar d'opportunités avec rotation des requêtes.
+
+    Args:
+        dry_run: Si True, utilise des données de démonstration sans API
+    """
+    start_time = datetime.now()
+    print_header()
+
+    if dry_run:
+        print("🧪 MODE DRY-RUN ACTIVÉ: Utilisation de données de démonstration\n")
+    else:
+        print(f"🚀 Démarrage du radar - {start_time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+
+    # Initialisation de la base de données
+    print("📊 Initialisation de la base de données...")
+    try:
+        database.init_database()
+    except Exception as e:
+        print(f"❌ Erreur initialisation BD: {str(e)}")
+        return
+
+    # Statistiques globales
+    total_collected = 0
+    total_qualified = 0
+    total_new = 0
+    total_notified = 0
+
+    # ROTATION DES REQUÊTES (économise les crédits)
+    all_queries = build_query_list()
+    total_queries = len(all_queries)
+
+    # Lire l'index de rotation depuis la base
+    rotation_index = int(database.get_state("rotation_index", "0"))
+    queries_to_run = config.MAX_QUERIES_PER_RUN
+
+    print(f"🔄 Rotation: {queries_to_run} requêtes sur {total_queries} (index: {rotation_index})")
+
+    # Sélectionner les requêtes à jouer (avec boucle circulaire)
+    selected_queries = []
+    for i in range(queries_to_run):
+        idx = (rotation_index + i) % total_queries
+        selected_queries.append(all_queries[idx])
+
+    # Sauvegarder le nouvel index pour le prochain passage
+    new_index = (rotation_index + queries_to_run) % total_queries
+    database.set_state("rotation_index", str(new_index))
+
+    # Regrouper par niche pour affichage cohérent
+    queries_by_niche = {}
+    for query in selected_queries:
+        niche = query["niche_name"]
+        if niche not in queries_by_niche:
+            queries_by_niche[niche] = []
+        queries_by_niche[niche].append(query)
+
+    # Parcours des niches sélectionnées
+    for niche_name, queries in queries_by_niche.items():
+        print(f"\n{'='*60}")
+        print(f"🎯 Traitement de la niche: {niche_name} ({len(queries)} requêtes)")
+        print(f"{'='*60}")
+
+        try:
+            # ÉTAPE 1: Collecte multi-plateformes (seulement les requêtes sélectionnées)
+            print(f"\n📡 ÉTAPE 1: Collecte ciblée (rotation active)...")
+
+            if dry_run:
+                # Mode dry-run: génère des données de démo
+                niche_config = queries[0]["niche_config"]
+                raw_posts = scrapers.collect_all_platforms(
+                    niche_name=niche_name,
+                    niche_config=niche_config,
+                    dry_run=True
+                )
+            else:
+                # Mode production: collecte seulement les requêtes sélectionnées
+                raw_posts = []
+                for query_item in queries:
+                    if query_item["type"] == "keyword":
+                        keyword = query_item["keyword"]
+                        print(f"  🔍 Requête: '{keyword}'")
+
+                        # TikTok
+                        try:
+                            posts_tiktok = scrapers.scrape_tiktok(keyword)
+                            raw_posts.extend(posts_tiktok)
+                        except Exception as e:
+                            print(f"    ⚠️ TikTok échec: {str(e)[:80]}")
+
+                        # X (Twitter)
+                        try:
+                            if config.USE_APIFY_X:
+                                posts_x = scrapers.scrape_x_apify(keyword)
+                            else:
+                                posts_x = scrapers.scrape_x_duckduckgo(keyword)
+                            raw_posts.extend(posts_x)
+                        except Exception as e:
+                            print(f"    ⚠️ X échec: {str(e)[:80]}")
+
+                    elif query_item["type"] == "instagram_hashtags":
+                        # Instagram: une seule requête par niche avec tous les hashtags
+                        niche_config = query_item["niche_config"]
+                        hashtags = niche_config["instagram_hashtags"]
+                        print(f"  📸 Instagram: {len(hashtags)} hashtags")
+                        try:
+                            posts_ig = scrapers.scrape_instagram(hashtags)
+                            raw_posts.extend(posts_ig)
+                        except Exception as e:
+                            print(f"    ⚠️ Instagram échec: {str(e)[:80]}")
+
+            total_collected += len(raw_posts)
+
+            if not raw_posts:
+                print(f"  ⚠️ Aucun post collecté pour cette niche")
+                continue
+
+            # ÉTAPE 2: Qualification IA
+            print(f"\n🤖 ÉTAPE 2: Qualification IA avec Gemini...")
+            qualified_opportunities = ai_qualifier.process_posts_batch(
+                posts=raw_posts,
+                niche_name=niche_name
+            )
+            total_qualified += len(qualified_opportunities)
+
+            if not qualified_opportunities:
+                print(f"  ℹ️ Aucune opportunité qualifiée pour cette niche")
+                continue
+
+            # ÉTAPE 3: Stockage en base de données (déduplication)
+            print(f"\n💾 ÉTAPE 3: Stockage en base de données...")
+            new_opportunities = []
+
+            for opp in qualified_opportunities:
+                opp_id = database.insert_opportunity(
+                    external_id=opp["id"],
+                    platform=opp["platform"],
+                    niche=niche_name,
+                    score=opp["score"],
+                    monetization_type=opp["monetization_type"],
+                    estimated_value=opp["estimated_value"],
+                    original_text=opp["text"],
+                    summary=opp["summary"],
+                    suggested_reply=opp["suggested_reply"],
+                    dm_closing_script=opp["dm_closing_script"],
+                    url=opp["url"],
+                    audit_score=opp.get("audit_score"),
+                    confidence=opp.get("confidence"),
+                    auditor_model=opp.get("auditor_model")
+                )
+
+                if opp_id:
+                    new_opportunities.append({**opp, "db_id": opp_id})
+                    total_new += 1
+                    print(f"  ✅ Nouvelle opportunité #{opp_id} ajoutée (Score: {opp['score']}/10)")
+                else:
+                    print(f"  ⏭️ Opportunité déjà connue, ignorée")
+
+            # ÉTAPE 4: Notifications Telegram
+            if new_opportunities:
+                print(f"\n📢 ÉTAPE 4: Envoi des notifications Telegram...")
+
+                # Filtre selon le score minimum
+                to_notify = [
+                    opp for opp in new_opportunities
+                    if opp["score"] >= config.MIN_SCORE
+                ]
+
+                if to_notify:
+                    sent_count = notifier.notify_new_opportunities(to_notify)
+                    total_notified += sent_count
+
+                    # Marquer comme notifiées
+                    for opp in to_notify:
+                        database.mark_as_notified(opp["db_id"])
+                else:
+                    print(f"  ℹ️ Aucune opportunité ne dépasse le score minimum ({config.MIN_SCORE}/10)")
+
+        except Exception as e:
+            print(f"\n❌ Erreur lors du traitement de '{niche_name}': {str(e)}")
+            import traceback
+            traceback.print_exc()
+            # Continue avec les autres niches
+
+    # Rapport final
+    end_time = datetime.now()
+    duration = (end_time - start_time).total_seconds()
+
+    print(f"\n{'='*60}")
+    print(f"📊 RAPPORT FINAL")
+    print(f"{'='*60}")
+    print(f"⏱️ Durée: {duration:.1f}s")
+    print(f"📡 Posts collectés: {total_collected}")
+    print(f"✅ Opportunités qualifiées: {total_qualified}")
+    print(f"🆕 Nouvelles opportunités: {total_new}")
+    print(f"📢 Notifications envoyées: {total_notified}")
+
+    # Statistiques de la base de données
+    stats = database.get_stats()
+    print(f"\n💰 BASE DE DONNÉES:")
+    print(f"   Total opportunités: {stats['total']}")
+    print(f"   À contacter: {stats['nouveaux']}")
+    print(f"   En cours: {stats['en_cours']}")
+    print(f"   Gagnées: {stats['gagnes']}")
+    print(f"   Taux de conversion: {stats['taux_conversion']}%")
+    print(f"   Revenu total: {stats['total_revenue']} CHF")
+
+    print(f"\n✨ Radar terminé avec succès!")
+    print(f"👉 Ouvrez le dashboard CRM: http://127.0.0.1:5000\n")
+
+
+def main():
+    """Point d'entrée principal avec gestion des arguments."""
+    parser = argparse.ArgumentParser(
+        description="Radar d'Opportunités Commerciales Multi-Plateformes"
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Mode test avec données de démonstration (sans API)"
+    )
+
+    args = parser.parse_args()
+
+    try:
+        run_radar(dry_run=args.dry_run)
+    except KeyboardInterrupt:
+        print("\n\n⚠️ Radar interrompu par l'utilisateur")
+        sys.exit(0)
+    except Exception as e:
+        print(f"\n❌ Erreur fatale: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

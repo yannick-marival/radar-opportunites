@@ -1,0 +1,317 @@
+"""
+Gestion de la base de données SQLite thread-safe avec WAL mode.
+"""
+import sqlite3
+import threading
+from datetime import datetime
+from typing import Optional, List, Dict, Any
+from contextlib import contextmanager
+import config
+
+# Thread-local storage pour les connexions
+_thread_local = threading.local()
+
+
+def _get_connection():
+    """Obtient une connexion thread-safe à la base de données."""
+    if not hasattr(_thread_local, "connection"):
+        _thread_local.connection = sqlite3.connect(
+            config.DB_PATH,
+            check_same_thread=False,
+            timeout=30.0
+        )
+        _thread_local.connection.row_factory = sqlite3.Row
+        # Activer WAL mode pour de meilleures performances en lecture/écriture concurrente
+        _thread_local.connection.execute("PRAGMA journal_mode=WAL")
+        _thread_local.connection.execute("PRAGMA synchronous=NORMAL")
+    return _thread_local.connection
+
+
+@contextmanager
+def get_db():
+    """Context manager pour obtenir une connexion à la base de données."""
+    conn = _get_connection()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def init_database():
+    """Initialise la base de données avec le schéma des opportunités."""
+    with get_db() as conn:
+        # Table des opportunités
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS opportunities (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                external_id TEXT UNIQUE NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                platform TEXT NOT NULL,
+                niche TEXT NOT NULL,
+                score INTEGER NOT NULL,
+                monetization_type TEXT NOT NULL,
+                estimated_value TEXT NOT NULL,
+                original_text TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                suggested_reply TEXT NOT NULL,
+                dm_closing_script TEXT NOT NULL,
+                url TEXT NOT NULL,
+                status TEXT DEFAULT 'Nouveau',
+                revenue REAL DEFAULT 0.0,
+                notified INTEGER DEFAULT 0,
+                audit_score INTEGER,
+                confidence TEXT,
+                auditor_model TEXT
+            )
+        """)
+
+        # Migration: ajouter les colonnes audit si elles n'existent pas
+        # (pour les bases existantes créées avant l'ajout de ces champs)
+        try:
+            conn.execute("ALTER TABLE opportunities ADD COLUMN audit_score INTEGER")
+        except sqlite3.OperationalError:
+            pass  # La colonne existe déjà
+
+        try:
+            conn.execute("ALTER TABLE opportunities ADD COLUMN confidence TEXT")
+        except sqlite3.OperationalError:
+            pass
+
+        try:
+            conn.execute("ALTER TABLE opportunities ADD COLUMN auditor_model TEXT")
+        except sqlite3.OperationalError:
+            pass
+
+        # Table d'état pour la rotation des requêtes
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS state (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        # Index pour les requêtes fréquentes
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_external_id ON opportunities(external_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_platform ON opportunities(platform)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_status ON opportunities(status)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_score ON opportunities(score DESC)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_notified ON opportunities(notified)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_created_at ON opportunities(created_at)")
+
+        # Purge automatique des opportunités anciennes (NLPD compliance)
+        purge_old_opportunities(conn)
+
+        conn.commit()
+        print("✅ Base de données initialisée avec succès")
+
+
+def opportunity_exists(external_id: str) -> bool:
+    """Vérifie si une opportunité existe déjà (déduplication)."""
+    with get_db() as conn:
+        cursor = conn.execute(
+            "SELECT 1 FROM opportunities WHERE external_id = ? LIMIT 1",
+            (external_id,)
+        )
+        return cursor.fetchone() is not None
+
+
+def insert_opportunity(
+    external_id: str,
+    platform: str,
+    niche: str,
+    score: int,
+    monetization_type: str,
+    estimated_value: str,
+    original_text: str,
+    summary: str,
+    suggested_reply: str,
+    dm_closing_script: str,
+    url: str,
+    audit_score: Optional[int] = None,
+    confidence: Optional[str] = None,
+    auditor_model: Optional[str] = None
+) -> Optional[int]:
+    """Insère une nouvelle opportunité si elle n'existe pas déjà."""
+    if opportunity_exists(external_id):
+        return None
+
+    with get_db() as conn:
+        cursor = conn.execute("""
+            INSERT INTO opportunities (
+                external_id, platform, niche, score, monetization_type,
+                estimated_value, original_text, summary, suggested_reply,
+                dm_closing_script, url, audit_score, confidence, auditor_model
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            external_id, platform, niche, score, monetization_type,
+            estimated_value, original_text, summary, suggested_reply,
+            dm_closing_script, url, audit_score, confidence, auditor_model
+        ))
+        conn.commit()
+        return cursor.lastrowid
+
+
+def get_unnotified_opportunities(min_score: int) -> List[Dict[str, Any]]:
+    """Récupère les opportunités non notifiées avec un score >= min_score."""
+    with get_db() as conn:
+        cursor = conn.execute("""
+            SELECT * FROM opportunities
+            WHERE notified = 0 AND score >= ?
+            ORDER BY score DESC, created_at DESC
+        """, (min_score,))
+        return [dict(row) for row in cursor.fetchall()]
+
+
+def mark_as_notified(opportunity_id: int):
+    """Marque une opportunité comme notifiée."""
+    with get_db() as conn:
+        conn.execute(
+            "UPDATE opportunities SET notified = 1 WHERE id = ?",
+            (opportunity_id,)
+        )
+        conn.commit()
+
+
+def get_all_opportunities(
+    platform: Optional[str] = None,
+    status: Optional[str] = None,
+    limit: int = 100
+) -> List[Dict[str, Any]]:
+    """Récupère toutes les opportunités avec filtres optionnels."""
+    query = "SELECT * FROM opportunities WHERE 1=1"
+    params = []
+
+    if platform:
+        query += " AND platform = ?"
+        params.append(platform)
+
+    if status:
+        query += " AND status = ?"
+        params.append(status)
+
+    query += " ORDER BY score DESC, created_at DESC LIMIT ?"
+    params.append(limit)
+
+    with get_db() as conn:
+        cursor = conn.execute(query, params)
+        return [dict(row) for row in cursor.fetchall()]
+
+
+def update_opportunity_status(opportunity_id: int, status: str):
+    """Met à jour le statut d'une opportunité."""
+    with get_db() as conn:
+        conn.execute(
+            "UPDATE opportunities SET status = ? WHERE id = ?",
+            (status, opportunity_id)
+        )
+        conn.commit()
+
+
+def update_opportunity_revenue(opportunity_id: int, revenue: float):
+    """Met à jour le revenu généré par une opportunité."""
+    with get_db() as conn:
+        conn.execute(
+            "UPDATE opportunities SET revenue = ? WHERE id = ?",
+            (revenue, opportunity_id)
+        )
+        conn.commit()
+
+
+def get_stats() -> Dict[str, Any]:
+    """Calcule les statistiques globales."""
+    with get_db() as conn:
+        cursor = conn.execute("""
+            SELECT
+                COUNT(*) as total,
+                COUNT(CASE WHEN status = 'Nouveau' THEN 1 END) as nouveaux,
+                COUNT(CASE WHEN status IN ('Contacté', 'En discussion') THEN 1 END) as en_cours,
+                COUNT(CASE WHEN status = 'Gagné' THEN 1 END) as gagnes,
+                COUNT(CASE WHEN status = 'Perdu' THEN 1 END) as perdus,
+                COALESCE(SUM(revenue), 0) as total_revenue
+            FROM opportunities
+        """)
+        row = cursor.fetchone()
+
+        total = row["total"]
+        gagnes = row["gagnes"]
+        taux_conversion = (gagnes / total * 100) if total > 0 else 0
+
+        return {
+            "total": total,
+            "nouveaux": row["nouveaux"],
+            "en_cours": row["en_cours"],
+            "gagnes": gagnes,
+            "perdus": row["perdus"],
+            "taux_conversion": round(taux_conversion, 1),
+            "total_revenue": round(row["total_revenue"], 2)
+        }
+
+
+def purge_old_opportunities(conn=None):
+    """Purge les opportunités 'Nouveau' et 'Perdu' de plus de 90 jours (NLPD)."""
+    if conn is None:
+        with get_db() as conn:
+            return purge_old_opportunities(conn)
+
+    cursor = conn.execute("""
+        DELETE FROM opportunities
+        WHERE status IN ('Nouveau', 'Perdu')
+        AND created_at < datetime('now', '-90 days')
+    """)
+    deleted = cursor.rowcount
+    if deleted > 0:
+        print(f"🗑️ Purge automatique: {deleted} opportunité(s) supprimée(s) (>90 jours)")
+    return deleted
+
+
+def get_state(key: str, default: str = "0") -> str:
+    """Récupère une valeur d'état."""
+    with get_db() as conn:
+        cursor = conn.execute("SELECT value FROM state WHERE key = ?", (key,))
+        row = cursor.fetchone()
+        return row["value"] if row else default
+
+
+def set_state(key: str, value: str):
+    """Définit une valeur d'état."""
+    with get_db() as conn:
+        conn.execute("""
+            INSERT OR REPLACE INTO state (key, value, updated_at)
+            VALUES (?, ?, datetime('now'))
+        """, (key, value))
+        conn.commit()
+
+
+def make_external_id(platform: str, native_id: str) -> str:
+    """Crée un external_id préfixé par la plateforme."""
+    return f"{platform.lower()}:{native_id}"
+
+
+if __name__ == "__main__":
+    # Test de la base de données
+    init_database()
+    print("Test d'insertion...")
+
+    test_id = insert_opportunity(
+        external_id=make_external_id("tiktok", "test_123"),
+        platform="TikTok",
+        niche="Test",
+        score=8,
+        monetization_type="Prestation",
+        estimated_value="500$",
+        original_text="Test post",
+        summary="Test résumé",
+        suggested_reply="Test réponse",
+        dm_closing_script="Test DM",
+        url="https://example.com"
+    )
+
+    if test_id:
+        print(f"✅ Opportunité de test insérée (ID: {test_id})")
+        stats = get_stats()
+        print(f"✅ Stats: {stats}")
+    else:
+        print("⚠️ L'opportunité existe déjà (normal si re-exécuté)")
