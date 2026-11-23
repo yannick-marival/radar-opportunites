@@ -198,7 +198,8 @@ MUTATIONS = [
 
 def tracked_files():
     out = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True)
-    return [line for line in out.stdout.splitlines() if line.endswith(".py")]
+    # Tous les fichiers suivis (certains tests lisent .github/workflows/radar.yml)
+    return [line for line in out.stdout.splitlines() if line]
 
 
 def make_copy(dest):
