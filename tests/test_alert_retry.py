@@ -102,3 +102,23 @@ def test_no_attempt_counted_when_telegram_not_configured(monkeypatch, runs, isol
     runs()
     assert telegram.calls == 0
     assert _row(isolated) == (0, 0)
+
+
+def test_retry_query_respects_the_limit_even_without_abandon_flag(isolated):
+    """Garde-fou SQL: une alerte à 4 tentatives (1 + 3 renvois) n'est plus
+    proposée, même si elle n'a pas été marquée abandonnée (arrêt du programme
+    entre la tentative et l'abandon, ou MAX_ALERT_RETRIES abaissé)."""
+    import database
+    database.init_database()
+    ids = []
+    for i in range(1, 6):
+        ids.append(database.insert_opportunity(
+            external_id=f"x:{i}", platform="X", niche="n", score=9,
+            monetization_type="m", estimated_value="?", original_text="t",
+            summary="s", suggested_reply="r", dm_closing_script="d",
+            url=f"https://x.com/a/status/{i}"))
+    with sqlite3.connect(isolated) as conn:
+        for opp_id, attempts in zip(ids, (0, 1, 3, 4, 5)):
+            conn.execute("UPDATE opportunities SET notify_attempts = ? WHERE id = ?", (attempts, opp_id))
+    got = [row["notify_attempts"] for row in database.get_alerts_to_retry(min_score=7, max_retries=3)]
+    assert got == [1, 3]
