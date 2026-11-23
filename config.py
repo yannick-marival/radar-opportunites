@@ -6,62 +6,23 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# Configuration des 5 niches lucratives avec mots-clés multilingues
+# Une seule niche: demande de recommandation d'outil (affiliation).
+# Requêtes simples, en français et en anglais.
+NICHE_NAME = "Demande de recommandation d'outil"
 NICHES = {
-    "Montage Vidéo / UGC": {
+    NICHE_NAME: {
         "keywords": [
-            "looking for a video editor",
-            "need a tiktok editor",
-            "hiring short form editor",
-            "cherche monteur tiktok",
-            "need ugc creator",
-            "looking for content creator"
-        ],
-        "instagram_hashtags": ["needavideoeditor", "videoeditorneeded", "ugccreator", "contentcreator"]
-    },
-    "Urgence E-commerce / Shopify": {
-        "keywords": [
-            "shopify help",
-            "shopify bug",
-            "store not converting",
-            "need a shopify developer",
-            "problème shopify",
-            "shopify expert needed"
-        ],
-        "instagram_hashtags": ["shopifyhelp", "shopifydeveloper", "ecommercehelp", "shopifysupport"]
-    },
-    "Automatisation IA / No-Code": {
-        "keywords": [
-            "automate my workflow",
-            "looking for AI automation",
-            "anyone know n8n",
-            "need a make.com expert",
-            "automatiser mon business",
-            "zapier alternative"
-        ],
-        "instagram_hashtags": ["aiautomation", "nocode", "automation", "workflowautomation"]
-    },
-    "Création Web / Landing Page": {
-        "keywords": [
-            "need a landing page",
-            "looking for web designer",
-            "roast my landing page",
-            "besoin d'un site web",
-            "need a website fast",
-            "website designer needed"
-        ],
-        "instagram_hashtags": ["webdesignneeded", "landingpage", "websitedesign", "webdeveloper"]
-    },
-    "Affiliation Outils IA / SaaS": {
-        "keywords": [
+            "alternative à",
             "alternative to",
-            "best AI tool for",
-            "quel outil ia pour",
-            "meilleur logiciel pour",
-            "looking for a tool",
-            "recommend a tool for"
+            "quel logiciel pour",
+            "quel outil pour",
+            "best tool for",
+            "looking for a tool to",
+            "trop cher",
+            "too expensive",
         ],
-        "instagram_hashtags": ["aitool", "saastools", "productivity", "businesstools"]
+        # Utilisé seulement si Instagram est réactivé (ENABLED_PLATFORMS)
+        "instagram_hashtags": ["saastools", "aitools", "productivitytools", "softwarerecommendation"]
     }
 }
 

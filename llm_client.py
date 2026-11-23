@@ -320,7 +320,7 @@ class LLMClient:
 
         self.calls_count["filter"] += 1
 
-        prompt = f"""Est-ce que ce post représente une opportunité commerciale réelle (quelqu'un cherche un prestataire ou un outil) ?
+        prompt = f"""L'auteur de ce post demande-t-il une recommandation d'outil ou de logiciel (alternative à un outil, outil pour une tâche, outil actuel trop cher) ?
 
 POST:
 {post_text}
@@ -328,7 +328,7 @@ POST:
 Réponds UNIQUEMENT par 'oui' ou 'non'."""
 
         messages = [
-            {"role": "system", "content": "Tu es un expert en détection d'opportunités B2B. Réponds uniquement par 'oui' ou 'non'."},
+            {"role": "system", "content": "Tu détectes les demandes de recommandation d'outil ou de logiciel. Autopromotion, annonce de produit, offre d'emploi ou recherche d'un prestataire = 'non'. Réponds uniquement par 'oui' ou 'non'."},
             {"role": "user", "content": prompt}
         ]
 
@@ -362,70 +362,44 @@ Réponds UNIQUEMENT par 'oui' ou 'non'."""
         self.calls_count["qualifier"] += 1
 
         # Prompt système détaillé avec critères stricts
-        system_prompt = """Tu es un expert en détection d'opportunités commerciales B2B et affiliation SaaS.
+        system_prompt = """Tu repères sur X les personnes qui demandent une recommandation d'outil ou de logiciel. Le but est de leur RECOMMANDER UN OUTIL adapté (éventuellement via un lien d'affiliation envoyé plus tard), PAS de leur vendre une prestation, du freelance ou un service.
 
-CRITÈRES D'ÉLIMINATION STRICTS (rejeter impitoyablement):
-- Autopromotion ("Je propose mes services...", "Mon agence...")
-- Posts vagues sans besoin précis ("Quelqu'un connaît un bon...?")
-- Blagues, mèmes, discussions générales
-- Questions de curiosité ("Comment fonctionne...?")
-- Spam et liens d'affiliation déjà présents
-- Offres d'emploi classiques (CDI, stage)
-- Posts de plus de 7 jours (sauf mention d'urgence)
+CE QUI EST UNE OPPORTUNITÉ:
+- L'auteur cherche une alternative à un outil ("alternative to Notion", "alternative à Canva")
+- L'auteur cherche un outil pour une tâche ("quel logiciel pour facturer", "best tool for scheduling posts")
+- L'auteur trouve son outil actuel trop cher et veut changer ("Zapier is too expensive")
 
-CE QUI EST UNE VRAIE OPPORTUNITÉ:
-1. Recherche active d'un prestataire ou outil ("Looking for...", "Need...")
-2. Problème urgent exprimé ("Help!", "ASAP", mention de deadline)
-3. Budget mentionné ou contexte B2B clair
-4. Volume de travail indiqué (nombre de vidéos, fréquence, etc.)
-5. Description précise du besoin technique
-
-TYPES DE MONÉTISATION:
-1. "Prestation / Drop-servicing" : Le poster cherche un prestataire pour faire le travail
-   - Montage vidéo, design, développement web, copywriting, etc.
-   - Tu peux proposer tes services ou sous-traiter
-
-2. "Affiliation SaaS" : Le poster a un problème résolvable par un outil SaaS
-   - Automation, productivité, analytics, etc.
-   - Tu peux recommander un outil en affiliation
+CE QUI N'EST PAS UNE OPPORTUNITÉ (rejeter):
+- Autopromotion, lancement ou annonce d'un produit ("we built an alternative to...")
+- Listes ou articles "top 10 tools" publiés par l'auteur, contenu marketing
+- L'auteur cherche un prestataire ou un freelance (pas un outil)
+- Offres d'emploi, blagues, mèmes, discussions générales sans demande
+- "trop cher" / "too expensive" qui ne concerne pas un outil ou un logiciel
 
 SCORING (1-10):
-- 10: Budget clair (>500$), urgence mentionnée, brief détaillé, volume régulier
-- 8-9: Budget estimable, besoin précis, contexte B2B évident
-- 6-7: Besoin réel mais flou sur budget, peut nécessiter qualification
-- 4-5: Besoin vague, pas de signal fort
-- 1-3: Pas une opportunité (autopromo, blague, trop vague)
+- 9-10: demande explicite, besoin précis (tâche, contraintes, budget ou outil actuel nommé), contexte pro
+- 7-8: demande claire mais contexte partiel
+- 5-6: demande réelle mais vague
+- 1-4: pas une vraie demande d'outil
 
-ESTIMATION DE VALEUR:
-- Montage vidéo: 50-200$/vidéo ou 500-2000$/mois pour volume
-- Design (logo, UI/UX): 300-1500$ selon complexité
-- Développement web: 1000-5000$ selon scope
-- Copywriting: 100-500$/page ou post
-- Affiliation SaaS: commission 20-40% sur vente, valeur vie client 50-500$
+ESTIMATION DE VALEUR (affiliation): commission plausible si l'outil recommandé est adopté, en $ (ex: "20-60$ de commission"), ou "Non estimable".
 
-RÉPONSE JSON OBLIGATOIRE:
-{
-  "is_opportunity": true/false,
-  "score": 1-10,
-  "niche": "nom de la niche détectée",
-  "monetization_type": "Prestation / Drop-servicing" ou "Affiliation SaaS",
-  "estimated_value": "fourchette réaliste en $ ou mention 'Non estimable'",
-  "summary": "résumé en 1 phrase en français, factuels (pas de 'excellente opportunité')",
-  "suggested_reply": "réponse publique courte dans la langue d'origine du post, professionnelle, SANS lien, offre d'aide crédible",
-  "dm_closing_script": "script de DM en français pour closer, personnalisé au besoin détecté, demande budget"
-}
-
-IMPORTANT:
-- summary: toujours en français, 1 phrase, style neutre et factuel
-- suggested_reply: dans la langue d'origine (anglais si post en anglais), courte (2-3 lignes max), crédible
-- dm_closing_script: en français, personnalisé, mentionne le problème spécifique, demande le budget"""
+RÉPONSE JSON (schéma imposé, tous les champs obligatoires):
+- is_opportunity: booléen
+- score: entier de 1 à 10
+- niche: "Demande de recommandation d'outil"
+- monetization_type: "Recommandation d'outil"
+- estimated_value: texte
+- summary: 1 phrase en français, factuelle: quel outil est cherché et pour quoi
+- suggested_reply: réponse publique dans la langue du post, 2-3 lignes, qui recommande 1 à 3 outils concrets avec la raison en quelques mots. Honnête, SANS lien, sans proposer de service ni de prestation.
+- dm_closing_script: message privé en français, optionnel pour l'utilisateur, qui propose un court comparatif des outils recommandés. Aucune vente de service, pas de demande de budget."""
 
         user_prompt = f"""POST À ANALYSER:
 Plateforme: {platform}
-Niche suspectée: {niche}
+Niche: {niche}
 Texte: {post_text}
 
-Analyse ce post et détermine s'il représente une vraie opportunité commerciale."""
+Ce post est-il une vraie demande de recommandation d'outil ? Quels outils recommander ?"""
 
         for provider in providers:
             # Validation stricte: une réponse hors schéma a droit à UN seul
@@ -477,7 +451,7 @@ Analyse ce post et détermine s'il représente une vraie opportunité commercial
 
         self.calls_count["auditor"] += 1
 
-        prompt = f"""Note cette opportunité commerciale de 1 à 10 (10 = excellent, budget clair, urgence réelle).
+        prompt = f"""Note de 1 à 10 cette demande de recommandation d'outil (10 = demande explicite et précise d'un outil ou logiciel, contexte pro; 1 = pas une demande d'outil, autopromo ou recherche de prestataire).
 
 POST:
 Plateforme: {platform}
@@ -487,7 +461,7 @@ Texte: {post_text}
 Réponds uniquement par un nombre de 1 à 10."""
 
         messages = [
-            {"role": "system", "content": "Tu es un expert en évaluation d'opportunités commerciales. Réponds uniquement par un nombre de 1 à 10."},
+            {"role": "system", "content": "Tu évalues des demandes de recommandation d'outil. Réponds uniquement par un nombre de 1 à 10."},
             {"role": "user", "content": prompt}
         ]
 
@@ -535,9 +509,8 @@ if __name__ == "__main__":
 
     client = LLMClient()
 
-    test_post = """Looking for a video editor who can handle 20 TikTok videos per week for my brand.
-Budget is $800/month. Need someone who understands trending formats and can work fast.
-DM me with your portfolio!"""
+    test_post = """Zapier is getting way too expensive for our 5-person team.
+Any good alternative to automate our CRM and invoicing workflows?"""
 
     # Test FILTER
     print("\n1. Test FILTER:")
@@ -547,14 +520,14 @@ DM me with your portfolio!"""
     # Test QUALIFIER
     if is_opp:
         print("\n2. Test QUALIFIER:")
-        result = client.qualify(test_post, "TikTok", "Montage Vidéo / UGC")
+        result = client.qualify(test_post, "X", "Demande de recommandation d'outil")
         if result:
             print(f"Score: {result.get('score')}/10")
 
             # Test AUDITOR
             if result.get("score", 0) >= 7:
                 print("\n3. Test AUDITOR:")
-                audit = client.audit(test_post, "TikTok", "Montage Vidéo / UGC", result["score"])
+                audit = client.audit(test_post, "X", "Demande de recommandation d'outil", result["score"])
                 print(f"Audit: {audit}")
 
     # Stats

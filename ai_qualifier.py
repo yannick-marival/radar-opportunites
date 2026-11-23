@@ -171,13 +171,12 @@ def process_posts_batch(posts: list, niche_name: str) -> list:
 if __name__ == "__main__":
     # Test de qualification avec cascade
     test_post = """
-    Looking for a video editor who can handle 20 TikTok videos per week for my brand.
-    Budget is $800/month. Need someone who understands trending formats and can work fast.
-    DM me with your portfolio!
+    Zapier is getting way too expensive for our 5-person team.
+    Any good alternative to automate our CRM and invoicing workflows?
     """
 
     print("Test de qualification IA avec cascade multi-fournisseurs...")
-    result = qualify_post(test_post, "TikTok", "Montage Vidéo / UGC")
+    result = qualify_post(test_post, "X", "Demande de recommandation d'outil")
 
     if result:
         print(f"\n✅ Opportunité détectée!")
