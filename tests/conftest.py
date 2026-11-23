@@ -1,0 +1,80 @@
+"""
+Fixtures communes.
+
+- Chaque test tourne sur une base SQLite temporaire (jamais le vrai leads.db).
+- Le réseau est bloqué: requests, DuckDuckGo et google-genai lèvent une erreur
+  si un test oublie de les simuler.
+- En fin de session, on vérifie que le vrai leads.db n'a pas bougé.
+"""
+import hashlib
+import os
+import sys
+import threading
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+REAL_DB = os.path.join(ROOT, "leads.db")
+
+
+def _fingerprint(path):
+    if not os.path.exists(path):
+        return None
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest(), os.path.getmtime(path)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def real_db_untouched():
+    before = _fingerprint(REAL_DB)
+    yield
+    assert _fingerprint(REAL_DB) == before, "Un test a modifié le vrai leads.db"
+
+
+class NetworkBlocked(AssertionError):
+    pass
+
+
+def _blocked(*args, **kwargs):
+    raise NetworkBlocked(f"Appel réseau interdit en test: {args[:1]}")
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    import config
+    import database
+    import ai_qualifier
+
+    # Clés factices: jamais les vraies clés de .env (ni relecture de .env)
+    import dotenv
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: False)
+    for var in ("GROQ_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY"):
+        monkeypatch.setenv(var, "test-key")
+    for var in ("FILTER_PROVIDERS", "QUALIFIER_PROVIDERS", "AUDITOR_PROVIDERS", "GEMINI_MODEL"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(config, "TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(config, "TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setattr(config, "APIFY_TOKEN", "")
+
+    db_path = str(tmp_path / "test_leads.db")
+    monkeypatch.setattr(config, "DB_PATH", db_path)
+    monkeypatch.setattr(database, "_thread_local", threading.local())
+    monkeypatch.setattr(ai_qualifier, "_llm_client", None)
+
+    # Réseau bloqué
+    import requests
+    monkeypatch.setattr(requests, "post", _blocked)
+    monkeypatch.setattr(requests, "get", _blocked)
+    monkeypatch.setattr(requests.Session, "request", _blocked)
+    import scrapers
+    monkeypatch.setattr(scrapers, "DDGS", _blocked)
+    import llm_client
+    monkeypatch.setattr(llm_client.genai, "Client", _blocked)
+
+    # Pas d'attente réelle
+    import time
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
+
+    yield db_path

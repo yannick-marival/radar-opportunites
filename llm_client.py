@@ -8,12 +8,54 @@ RÈGLES NLPD:
 """
 import os
 import re
-import json
 import time
 from typing import Dict, Any, Optional, List
 from dataclasses import dataclass
 import requests
-import google.generativeai as genai
+from google import genai
+from google.genai import types as genai_types
+from google.genai import errors as genai_errors
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+
+# Modèles par défaut quand <ROLE>_PROVIDERS est absent ou vide
+DEFAULT_PROVIDERS = {
+    "FILTER": "groq:openai/gpt-oss-20b",
+    "QUALIFIER": "gemini:gemini-2.5-flash",
+    "AUDITOR": "groq:qwen/qwen3.6-27b",
+}
+
+
+class Qualification(BaseModel):
+    """Schéma de la réponse QUALIFIER. Sert de response_schema Gemini et de
+    validation stricte pour tous les fournisseurs (pas de conversion de type:
+    un score "7" en chaîne est refusé)."""
+    model_config = ConfigDict(strict=True)
+
+    is_opportunity: bool
+    score: int = Field(ge=1, le=10)
+    niche: str = Field(min_length=1)
+    monetization_type: str = Field(min_length=1)
+    estimated_value: str = Field(min_length=1)
+    summary: str = Field(min_length=1)
+    suggested_reply: str = Field(min_length=1)
+    dm_closing_script: str = Field(min_length=1)
+
+
+def parse_qualification(content: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Valide strictement une réponse QUALIFIER. Retourne None si invalide."""
+    if not content:
+        return None
+    try:
+        return Qualification.model_validate_json(content).model_dump()
+    except ValidationError as e:
+        print(f"  ⚠️ Qualifier: réponse hors schéma ({e.error_count()} erreur(s))")
+        return None
+
+
+def strip_reasoning(content: Optional[str]) -> str:
+    """Retire les blocs <think>...</think> des modèles à raisonnement (Qwen3)."""
+    return re.sub(r"<think>.*?</think>", "", content or "", flags=re.S).strip()
 
 
 @dataclass
@@ -54,6 +96,7 @@ class LLMClient:
         # Compteur de coût pour ce passage
         self.total_cost = 0.0
         self.calls_count = {"filter": 0, "qualifier": 0, "auditor": 0}
+        self._gemini_clients: Dict[str, Any] = {}
 
         # Configuration des fournisseurs par rôle
         self.providers = {
@@ -67,10 +110,12 @@ class LLMClient:
 
     def _load_provider(self, role: str) -> List[ProviderConfig]:
         """Charge la configuration d'un rôle (avec fallbacks)."""
-        # Format: FILTER_PROVIDERS=groq:qwen-2.5-72b-instruct,deepseek:deepseek-chat
-        # QUALIFIER est obligatoire: défaut Gemini si la variable est absente/vide
-        # (sinon, en CI sans variable, tous les posts seraient rejetés silencieusement)
-        default = f"gemini:{os.getenv('GEMINI_MODEL') or 'gemini-2.5-flash'}" if role == "QUALIFIER" else ""
+        # Format: FILTER_PROVIDERS=groq:openai/gpt-oss-20b,deepseek:deepseek-chat
+        # Variable absente ou vide => DEFAULT_PROVIDERS (en CI, une variable
+        # vide ne doit pas désactiver un rôle silencieusement)
+        default = DEFAULT_PROVIDERS.get(role, "")
+        if role == "QUALIFIER" and os.getenv("GEMINI_MODEL"):
+            default = f"gemini:{os.getenv('GEMINI_MODEL')}"
         providers_str = os.getenv(f"{role}_PROVIDERS") or default
         providers = []
 
@@ -158,7 +203,7 @@ class LLMClient:
                 response.raise_for_status()
                 data = response.json()
 
-                content = data["choices"][0]["message"]["content"]
+                content = strip_reasoning(data["choices"][0]["message"].get("content"))
                 tokens = data.get("usage", {}).get("total_tokens", 0)
                 cost = (tokens / 1000) * provider.cost_per_1k_tokens
 
@@ -182,68 +227,78 @@ class LLMClient:
 
         return None
 
+    def _get_gemini_client(self, api_key: str):
+        """Un client google-genai par clé, créé à la demande."""
+        if api_key not in self._gemini_clients:
+            self._gemini_clients[api_key] = genai.Client(api_key=api_key)
+        return self._gemini_clients[api_key]
+
     def _call_gemini(
         self,
         provider: ProviderConfig,
         system_prompt: str,
         user_prompt: str,
-        response_schema: Optional[Dict] = None,
+        response_schema: Optional[Any] = None,
         max_retries: int = 2
     ) -> Optional[LLMResponse]:
-        """Appel à Gemini via le SDK Google."""
+        """Appel à Gemini via le SDK google-genai (avec response_schema si fourni)."""
         if not provider.api_key:
             return None
 
         try:
-            genai.configure(api_key=provider.api_key)
-
-            generation_config = {
-                "temperature": 0.3,
-            }
-
-            if response_schema:
-                generation_config["response_mime_type"] = "application/json"
-
-            model = genai.GenerativeModel(
-                provider.model,
-                generation_config=generation_config
+            client = self._get_gemini_client(provider.api_key)
+            gen_config = genai_types.GenerateContentConfig(
+                system_instruction=system_prompt,
+                temperature=0.3,
+                response_mime_type="application/json" if response_schema is not None else None,
+                response_schema=response_schema,
             )
-
-            for attempt in range(max_retries):
-                try:
-                    response = model.generate_content([system_prompt, user_prompt])
-
-                    # Estimation des tokens (approximatif)
-                    tokens = len(system_prompt + user_prompt + response.text) // 4
-                    cost = (tokens / 1000) * provider.cost_per_1k_tokens
-
-                    self.total_cost += cost
-
-                    return LLMResponse(
-                        content=response.text,
-                        model=provider.model,
-                        provider=provider.name,
-                        tokens_used=tokens,
-                        cost_usd=cost
-                    )
-
-                except Exception as e:
-                    if "429" in str(e):
-                        wait_time = min(2 ** attempt * 10, 60)
-                        print(f"  ⚠️ Gemini quota dépassé, attente {wait_time}s...")
-                        time.sleep(wait_time)
-                        continue
-
-                    if attempt < max_retries - 1:
-                        print(f"  ⚠️ Gemini erreur, retry {attempt + 2}/{max_retries}")
-                        time.sleep(2)
-                    else:
-                        print(f"  ❌ Gemini échec: {str(e)[:80]}")
-                        return None
-
         except Exception as e:
             print(f"  ❌ Gemini configuration échec: {str(e)[:80]}")
             return None
+
+        for attempt in range(max_retries):
+            try:
+                response = client.models.generate_content(
+                    model=provider.model,
+                    contents=user_prompt,
+                    config=gen_config,
+                )
+                text = response.text or ""
+
+                usage = response.usage_metadata
+                tokens = (usage.total_token_count if usage and usage.total_token_count
+                          else len(system_prompt + user_prompt + text) // 4)
+                cost = (tokens / 1000) * provider.cost_per_1k_tokens
+                self.total_cost += cost
+
+                return LLMResponse(
+                    content=text,
+                    model=provider.model,
+                    provider=provider.name,
+                    tokens_used=tokens,
+                    cost_usd=cost
+                )
+
+            except genai_errors.APIError as e:
+                if e.code == 429 and attempt < max_retries - 1:
+                    wait_time = min(2 ** attempt * 10, 60)
+                    print(f"  ⚠️ Gemini quota dépassé, attente {wait_time}s...")
+                    time.sleep(wait_time)
+                    continue
+                if attempt < max_retries - 1 and (e.code or 0) >= 500:
+                    print(f"  ⚠️ Gemini erreur {e.code}, retry {attempt + 2}/{max_retries}")
+                    time.sleep(2)
+                    continue
+                print(f"  ❌ Gemini échec ({e.code}): {str(e.message or '')[:80]}")
+                return None
+            except Exception as e:
+                if attempt < max_retries - 1:
+                    print(f"  ⚠️ Gemini erreur, retry {attempt + 2}/{max_retries}")
+                    time.sleep(2)
+                    continue
+                print(f"  ❌ Gemini échec: {str(e)[:80]}")
+                return None
 
         return None
 
@@ -373,27 +428,35 @@ Texte: {post_text}
 Analyse ce post et détermine s'il représente une vraie opportunité commerciale."""
 
         for provider in providers:
-            if provider.name == "gemini":
-                response = self._call_gemini(provider, system_prompt, user_prompt, response_schema={})
-            else:
-                messages = [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ]
-                response = self._call_openai_compatible(
-                    provider,
-                    messages,
-                    response_format={"type": "json_object"}
-                )
+            # Validation stricte: une réponse hors schéma a droit à UN seul
+            # nouvel essai, puis on passe au fournisseur suivant.
+            for attempt in (1, 2):
+                if provider.name == "gemini":
+                    response = self._call_gemini(
+                        provider, system_prompt, user_prompt,
+                        response_schema=Qualification
+                    )
+                else:
+                    messages = [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt}
+                    ]
+                    response = self._call_openai_compatible(
+                        provider,
+                        messages,
+                        response_format={"type": "json_object"}
+                    )
 
-            if response:
-                try:
-                    result = json.loads(response.content)
-                    print(f"  🤖 Qualifier ({provider.name}/{provider.model}): Score {result.get('score', '?')}/10")
+                if not response:
+                    break  # échec réseau/API: fournisseur suivant
+
+                result = parse_qualification(response.content)
+                if result is not None:
+                    print(f"  🤖 Qualifier ({provider.name}/{provider.model}): Score {result['score']}/10")
                     return result
-                except json.JSONDecodeError:
-                    print(f"  ⚠️ Qualifier JSON invalide, provider suivant...")
-                    continue
+
+                if attempt == 1:
+                    print(f"  ⚠️ Qualifier ({provider.name}): réponse invalide, nouvel essai unique...")
 
         print(f"  ❌ Qualifier échec sur tous les providers")
         return None
