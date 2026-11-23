@@ -40,10 +40,23 @@ NICHES = {
             "looking for a freelancer",
             "automatiser avec l'IA",
             "need someone to automate",
+            # Profil (voir USER_PROFILE)
+            "need help with python script",
+            "need a zapier automation",
+            "need a scraper",
+            "stripe integration help",
+            "cherche un développeur python",
+            "besoin d'une automatisation",
         ],
         "instagram_hashtags": ["needavideoeditor", "shopifyhelp", "webdesignneeded", "aiautomation"]
     },
 }
+
+# Profil du freelance pour qui les brouillons sont écrits. Une demande de
+# prestation DANS ce profil -> « Prestation »; monteur vidéo, designer ou
+# rédacteur -> « Recommandation d'outil » (on ne propose pas ces services).
+USER_PROFILE = ("Python, scraping, automatisations (Zapier, Make, n8n), "
+                "intégration Stripe, petits correctifs web")
 
 # API Keys et Tokens
 # Optionnel: sans token, les sources Apify sont sautées (X passe par DuckDuckGo).

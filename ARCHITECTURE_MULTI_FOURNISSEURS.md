@@ -32,7 +32,9 @@ Modèles vérifiés auprès des API le 2026-11-23 (Groq liste `openai/gpt-oss-20
 ### 2. QUALIFIER : qualification
 - **Défaut** : `gemini:gemini-2.5-flash`, via le SDK `google-genai` (`genai.Client`) avec `system_instruction` et `response_schema` = modèle pydantic `Qualification`.
 - **Validation stricte** pour tous les fournisseurs (aucune conversion de type : un score `"7"` en chaîne est refusé). Une réponse invalide a droit à **un seul nouvel essai**, puis on passe au fournisseur suivant de la liste.
-- **Champs** : `is_opportunity` (bool), `score` (entier 1-10), `niche`, `monetization_type` (exactement « Recommandation d'outil » ou « Prestation »), `estimated_value` (commission plausible, ou fourchette de prix pour une prestation), `summary` (français), `suggested_reply` (langue du post, sans lien : 1 à 3 outils, ou offre d'aide crédible), `dm_closing_script` (message privé : comparatif d'outils, ou proposition d'en discuter avec délai et budget).
+- **Champs** : `is_opportunity` (bool), `score` (entier 1-10), `niche`, `monetization_type` (exactement « Recommandation d'outil » ou « Prestation »), `estimated_value` (commission plausible, ou fourchette de prix pour une prestation), `summary` (français), `suggested_reply` (langue du post, sans lien : 1 ou 2 outils, ou offre d'aide sur une prestation du profil `USER_PROFILE` ; monteur vidéo, designer ou rédacteur → recommandation d'outil), `dm_closing_script` (message privé : comparatif d'outils, ou proposition d'en discuter avec délai et budget).
+
+- **Contrôle d'honnêteté** (validateur de `Qualification`) : `suggested_reply` et `dm_closing_script` refusés s'ils contiennent « years of experience », « années d'expérience », « notre équipe », « our team » ou « agence », ou, pour une recommandation d'outil, une offre de service. Le refus compte comme une réponse hors schéma.
 
 ### 3. AUDITOR : second avis
 - **Défaut** : `groq:qwen/qwen3.8-27b` (famille différente du QUALIFIER)
@@ -94,7 +96,7 @@ Chaque appel est compté avec les tokens réels renvoyés par l'API et les prix 
 
 ## Règles NLPD
 
-Envoyé aux fournisseurs : le texte du post, la plateforme (X) et la niche. **Jamais** le pseudo de l'auteur, l'identifiant du post ni les métadonnées de compte. `seen_posts` ne stocke que l'identifiant et le verdict, purgés après 90 jours comme les opportunités « Nouveau » et « Perdu ».
+Envoyé aux fournisseurs : le texte du post, la plateforme (X) et la niche. **Jamais** le pseudo de l'auteur, l'identifiant du post ni les métadonnées de compte. `seen_posts` ne stocke que l'identifiant et le verdict, purgés après 90 jours comme les opportunités « Nouveau », « À vérifier » et « Perdu ».
 
 ---
 

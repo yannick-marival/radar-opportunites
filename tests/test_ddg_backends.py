@@ -107,20 +107,20 @@ def test_query_is_site_x_without_quotes(monkeypatch, keyword):
 
 
 def test_rotation_index_from_older_longer_list_is_normalised(monkeypatch, capsys):
-    """Un index 25 enregistré avec une ancienne liste plus longue (ex. 35 requêtes)."""
+    """Un index 30 enregistré avec une ancienne liste plus longue (ex. 35 requêtes)."""
     import ai_qualifier
     database.init_database()
-    database.set_state("rotation_index", "25")
+    database.set_state("rotation_index", "30")
     monkeypatch.setattr(config, "MAX_QUERIES_PER_RUN", 2)
     played = []
     monkeypatch.setattr(radar, "collect_queries", lambda qs: played.extend(q["keyword"] for q in qs) or [])
     monkeypatch.setattr(ai_qualifier, "process_posts_batch", lambda posts, niche_name, dry_run=False: [])
     radar.run_radar(dry_run=False)
     keywords = [q["keyword"] for q in radar.build_query_list()]
-    assert len(keywords) == 20
-    assert "2 requêtes sur 20 (index: 5)" in capsys.readouterr().out
-    assert played == keywords[5:7]
-    assert database.get_state("rotation_index") == "7"
+    assert len(keywords) == 26
+    assert "2 requêtes sur 26 (index: 4)" in capsys.readouterr().out
+    assert played == keywords[4:6]
+    assert database.get_state("rotation_index") == "6"
 
 
 def test_thirty_results_over_seven_days(monkeypatch):

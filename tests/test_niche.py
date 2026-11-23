@@ -19,6 +19,8 @@ SERVICE_KEYWORDS = [
     "besoin d'aide urgent site", "urgent help with my website",
     "cherche un freelance", "looking for a freelancer",
     "automatiser avec l'IA", "need someone to automate",
+    "need help with python script", "need a zapier automation", "need a scraper",
+    "stripe integration help", "cherche un développeur python", "besoin d'une automatisation",
 ]
 
 
@@ -56,8 +58,9 @@ def _capture_prompts(monkeypatch):
 
 
 @pytest.mark.parametrize("phrase", [
-    "« Recommandation d'outil »", "« Prestation »", "Prestataire ou freelance", "Dépannage urgent",
-    "montage vidéo", "site web", "Shopify", "automatisation IA",
+    "« Recommandation d'outil »", "« Prestation »", "DANS CE PROFIL", config.USER_PROFILE,
+    "un monteur vidéo, un designer ou un rédacteur", "Submagic, OpusClip, Descript, CapCut",
+    "SANS offrir ses services", "premier client", "dépannage urgent", "Stripe",
 ])
 def test_qualifier_prompt_covers_tools_and_services(monkeypatch, phrase):
     seen = _capture_prompts(monkeypatch)

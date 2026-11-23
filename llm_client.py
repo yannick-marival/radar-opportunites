@@ -15,7 +15,9 @@ import requests
 from google import genai
 from google.genai import types as genai_types
 from google.genai import errors as genai_errors
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+import config
 
 
 # Modèles par défaut quand <ROLE>_PROVIDERS est absent ou vide
@@ -82,14 +84,17 @@ def gemini_usage_tokens(usage: Any, prompt: str, content: str):
 
 FILTER_SYSTEM = ("Tu détectes deux types de demandes: une recommandation d'outil ou de logiciel, "
                  "ou la recherche d'un prestataire, d'un freelance, d'un dépannage urgent ou d'une "
-                 "création sur mesure (montage vidéo, site web, Shopify, automatisation IA). "
+                 "création sur mesure (script Python, scraper, automatisation Zapier/Make/n8n ou IA, "
+                 "intégration Stripe, correctif ou création de site, Shopify, montage vidéo, design, "
+                 "rédaction). "
                  "Autopromotion (l'auteur propose ses propres services ou son produit), annonce de produit, "
                  "offre d'emploi salarié classique (CDI, stage) ou blague = 'non'. "
                  "Réponds uniquement par 'oui' ou 'non'.")
 FILTER_QUESTION = ("L'auteur de ce post demande-t-il une recommandation d'outil ou de logiciel "
                    "(alternative, outil pour une tâche, outil actuel trop cher), ou cherche-t-il "
                    "un prestataire, un freelance, un dépannage urgent ou une création sur mesure "
-                   "(montage vidéo, site web, Shopify, automatisation IA) ?")
+                   "(script Python, scraper, automatisation, Stripe, site web, Shopify, montage vidéo, "
+                   "design, rédaction) ?")
 
 
 _YES_NO_RE = re.compile(r"^[\W_]*(oui|yes|non|no)\b", re.IGNORECASE)
@@ -118,6 +123,89 @@ Réponds UNIQUEMENT par 'oui' ou 'non'."""
     ]
 
 
+# Contrôle d'honnêteté des brouillons (suggested_reply et dm_closing_script):
+# aucune expérience, équipe ou agence inventée.
+BANNED_DRAFT_PHRASES = ("years of experience", "années d'expérience", "notre équipe",
+                        "our team", "agence")
+# Route « Recommandation d'outil »: on recommande, on n'offre pas ses services.
+SERVICE_OFFER_PHRASES = ("i can help", "i can do", "i'd be happy to", "hire me", "dm me",
+                         "je peux vous aider", "je peux le faire", "je peux m'en charger",
+                         "contactez-moi", "écrivez-moi")
+
+
+def draft_problem(monetization_type: str, *drafts: str) -> Optional[str]:
+    """Raison de refuser des brouillons, ou None s'ils sont acceptables."""
+    text = " ".join(drafts).lower().replace("\u2019", "'")
+    for phrase in BANNED_DRAFT_PHRASES:
+        if phrase in text:
+            return f"brouillon refusé: contient « {phrase} » (expérience, équipe ou agence inventée)"
+    if monetization_type == "Recommandation d'outil":
+        for phrase in SERVICE_OFFER_PHRASES:
+            if phrase in text:
+                return f"brouillon refusé: offre de service « {phrase} » dans une recommandation d'outil"
+    return None
+
+
+def qualifier_system_prompt() -> str:
+    """Prompt système du QUALIFIER: profil, deux routes, règles d'honnêteté."""
+    return f"""Tu repères sur X des demandes et tu écris des brouillons de réponse pour un freelance
+qui travaille SEUL et cherche son premier client (objectif « premier dollar »).
+SON PROFIL, et rien d'autre: {config.USER_PROFILE}.
+
+ROUTE « Prestation »: l'auteur cherche quelqu'un pour un travail DANS CE PROFIL.
+- Script Python, scraper ou extraction de données, automatisation Zapier, Make ou n8n
+  (ou automatisation IA simple), intégration ou bug Stripe, petit correctif sur un site
+  (bug, formulaire, affichage, dépannage urgent)
+Réponse: proposer son aide sur CE besoin précis (ce qu'il ferait et comment), sans rien inventer.
+
+ROUTE « Recommandation d'outil »:
+- L'auteur cherche un outil ou un logiciel (alternative à un outil, outil pour une tâche,
+  outil actuel trop cher).
+- OU l'auteur cherche un monteur vidéo, un designer ou un rédacteur: ce n'est PAS le profil.
+  Recommander 1 ou 2 outils qui font le travail, avec une raison concrète liée au besoin
+  (vidéo: Submagic, OpusClip, Descript, CapCut; design: Canva; rédaction: un assistant
+  d'écriture IA), SANS offrir ses services.
+- Autre demande hors profil (boutique Shopify complète, site ou application sur mesure...):
+  « Recommandation d'outil » seulement si un outil répond vraiment au besoin, sinon
+  is_opportunity=false.
+
+HONNÊTETÉ (règle absolue, sinon le brouillon est refusé):
+- Jamais d'expérience, d'années d'expérience, de clients, de références, de portfolio,
+  d'équipe ou d'agence inventés. Il écrit à la première personne du singulier.
+- N'écris jamais: "years of experience", "années d'expérience", "notre équipe", "our team",
+  "agence".
+- Route « Recommandation d'outil »: aucune offre de service ("I can help", "DM me",
+  "je peux vous aider", "contactez-moi"...).
+
+CE QUI N'EST PAS UNE OPPORTUNITÉ (rejeter):
+- Autopromotion: l'auteur propose ses propres services ou son produit ("I'm a freelance editor, DM me", "we built an alternative to...")
+- Listes ou articles "top 10 tools", contenu marketing
+- Offres d'emploi salarié classiques (CDI, stage, temps plein)
+- Blagues, mèmes, discussions générales sans demande
+- "trop cher" / "too expensive" qui ne concerne ni un outil ni une prestation
+
+SCORING (1-10):
+- 9-10: demande explicite, besoin précis (tâche, contraintes, budget, délai ou outil actuel nommé), contexte pro
+- 7-8: demande claire mais contexte partiel
+- 5-6: demande réelle mais vague
+- 1-4: pas une vraie demande
+
+ESTIMATION DE VALEUR:
+- Recommandation d'outil: commission plausible si l'outil est adopté (ex: "20-60$ de commission")
+- Prestation: fourchette de prix réaliste pour un débutant (script ou scraper 50-300$, automatisation 100-500$, intégration Stripe 100-400$, petit correctif 30-150$)
+- ou "Non estimable"
+
+RÉPONSE JSON (schéma imposé, tous les champs obligatoires):
+- is_opportunity: booléen
+- score: entier de 1 à 10
+- niche: "Demande de recommandation d'outil" ou "Demande de prestation"
+- monetization_type: exactement "Recommandation d'outil" ou "Prestation"
+- estimated_value: texte
+- summary: 1 phrase en français, factuelle: ce qui est cherché et pour quoi
+- suggested_reply: réponse publique dans la langue du post, 2-3 lignes, SANS lien. Outil: 1 ou 2 outils avec la raison concrète. Prestation: offre d'aide précise sur le besoin exprimé, sans expérience inventée.
+- dm_closing_script: message privé en français. Outil: court comparatif des outils recommandés. Prestation: propose d'en discuter, demande le délai et le budget."""
+
+
 class Qualification(BaseModel):
     """Schéma de la réponse QUALIFIER. Sert de response_schema Gemini et de
     validation stricte pour tous les fournisseurs (pas de conversion de type:
@@ -133,6 +221,13 @@ class Qualification(BaseModel):
     suggested_reply: str = Field(min_length=1)
     dm_closing_script: str = Field(min_length=1)
 
+    @model_validator(mode="after")
+    def honest_drafts(self):
+        problem = draft_problem(self.monetization_type, self.suggested_reply, self.dm_closing_script)
+        if problem:
+            raise ValueError(problem)
+        return self
+
 
 def parse_qualification(content: Optional[str]) -> Optional[Dict[str, Any]]:
     """Valide strictement une réponse QUALIFIER. Retourne None si invalide."""
@@ -141,7 +236,11 @@ def parse_qualification(content: Optional[str]) -> Optional[Dict[str, Any]]:
     try:
         return Qualification.model_validate_json(content).model_dump()
     except ValidationError as e:
-        print(f"  ⚠️ Qualifier: réponse hors schéma ({e.error_count()} erreur(s))")
+        refused = [err["msg"] for err in e.errors() if "brouillon refusé" in err["msg"]]
+        if refused:
+            print(f"  ⚠️ Qualifier: {refused[0].removeprefix('Value error, ')}")
+        else:
+            print(f"  ⚠️ Qualifier: réponse hors schéma ({e.error_count()} erreur(s))")
         return None
 
 
@@ -465,47 +564,7 @@ Le filtre a répondu « {verdict_word} ». Justifie ce verdict en une ligne."""}
         self.calls_count["qualifier"] += 1
 
         # Prompt système détaillé avec critères stricts
-        system_prompt = """Tu repères sur X deux types de demandes et tu prépares une réponse adaptée:
-
-TYPE 1, « Recommandation d'outil »: l'auteur cherche un outil ou un logiciel.
-- Alternative à un outil ("alternative to Notion", "alternative à Canva")
-- Outil pour une tâche ("quel logiciel pour facturer", "best tool for scheduling posts")
-- Outil actuel trop cher ("Zapier is too expensive")
-Réponse: recommander 1 à 3 outils concrets (éventuellement en affiliation plus tard), sans proposer de service.
-
-TYPE 2, « Prestation »: l'auteur cherche quelqu'un pour faire le travail.
-- Prestataire ou freelance ("looking for a video editor", "cherche un développeur Shopify")
-- Dépannage urgent ("my Shopify checkout is broken", "site en panne")
-- Création sur mesure: montage vidéo, site web ou landing page, boutique Shopify, automatisation IA / no-code
-Réponse: proposer son aide de façon crédible et concrète.
-
-CE QUI N'EST PAS UNE OPPORTUNITÉ (rejeter):
-- Autopromotion: l'auteur propose ses propres services ou son produit ("I'm a freelance editor, DM me", "we built an alternative to...")
-- Listes ou articles "top 10 tools", contenu marketing
-- Offres d'emploi salarié classiques (CDI, stage, temps plein)
-- Blagues, mèmes, discussions générales sans demande
-- "trop cher" / "too expensive" qui ne concerne ni un outil ni une prestation
-
-SCORING (1-10):
-- 9-10: demande explicite, besoin précis (tâche, contraintes, budget, délai ou outil actuel nommé), contexte pro
-- 7-8: demande claire mais contexte partiel
-- 5-6: demande réelle mais vague
-- 1-4: pas une vraie demande
-
-ESTIMATION DE VALEUR:
-- Recommandation d'outil: commission plausible si l'outil est adopté (ex: "20-60$ de commission")
-- Prestation: fourchette de prix réaliste (montage vidéo 50-200$/vidéo, site ou landing page 300-3000$, Shopify 200-2000$, automatisation 300-1500$)
-- ou "Non estimable"
-
-RÉPONSE JSON (schéma imposé, tous les champs obligatoires):
-- is_opportunity: booléen
-- score: entier de 1 à 10
-- niche: "Demande de recommandation d'outil" ou "Demande de prestation"
-- monetization_type: exactement "Recommandation d'outil" ou "Prestation"
-- estimated_value: texte
-- summary: 1 phrase en français, factuelle: ce qui est cherché et pour quoi
-- suggested_reply: réponse publique dans la langue du post, 2-3 lignes, SANS lien. Outil: recommande 1 à 3 outils avec la raison en quelques mots. Prestation: offre d'aide crédible, précise sur le besoin exprimé.
-- dm_closing_script: message privé en français. Outil: court comparatif des outils recommandés. Prestation: propose d'en discuter, demande le délai et le budget."""
+        system_prompt = qualifier_system_prompt()
 
         user_prompt = f"""POST À ANALYSER:
 Plateforme: {platform}

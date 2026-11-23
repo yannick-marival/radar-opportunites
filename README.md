@@ -1,14 +1,15 @@
 # 🎯 Radar d'Opportunités
 
-Repère sur **X (Twitter)** deux types de demandes, les qualifie avec des LLM et prépare une réponse : **recommandation d'outil** (affiliation) ou **prestation** (prestataire, freelance, dépannage urgent, création sur mesure : montage vidéo, site web, Shopify, automatisation IA).
+Repère sur **X (Twitter)** deux types de demandes, les qualifie avec des LLM et prépare une réponse : **recommandation d'outil** (affiliation) ou **prestation**, seulement dans le profil défini par `USER_PROFILE` (Python, scraping, automatisations Zapier/Make/n8n, intégration Stripe, petits correctifs web). Une demande de monteur vidéo, de designer ou de rédacteur est routée en **recommandation d'outil** (Submagic, OpusClip, Descript, CapCut…), sans offre de service.
 
 ## ✨ Fonctionnalités
 
 - 📡 **Collecte X via DuckDuckGo** (gratuit, sans Apify). TikTok et Instagram sont désactivés par config, le code est conservé (`ENABLED_PLATFORMS`).
-- 🎯 **Deux niches**, 20 requêtes FR/EN en rotation : « Demande de recommandation d'outil » (`alternative à`, `alternative to`, `quel logiciel pour`, `best tool for`, `trop cher`…) et « Demande de prestation » (`cherche un monteur vidéo`, `need a shopify developer`, `urgent help with my website`, `looking for a freelancer`…). Voir `config.py`.
+- 🎯 **Deux niches**, 26 requêtes FR/EN en rotation : « Demande de recommandation d'outil » (`alternative à`, `alternative to`, `quel logiciel pour`, `best tool for`, `trop cher`…) et « Demande de prestation » (`cherche un monteur vidéo`, `need a shopify developer`, `urgent help with my website`, `looking for a freelancer`, `need a scraper`, `stripe integration help`, `cherche un développeur python`…). Voir `config.py`.
 - 🦆 **DuckDuckGo** : 30 résultats par requête, 7 derniers jours.
 - 🤖 **Qualification en cascade** : FILTER `groq:openai/gpt-oss-20b` → QUALIFIER `gemini:gemini-2.5-flash` → AUDITOR `groq:qwen/qwen3.8-27b` (voir `ARCHITECTURE_MULTI_FOURNISSEURS.md`).
-- 💬 **Réponse générée** : réponse publique sans lien (1 à 3 outils, ou offre d'aide pour une prestation) + message privé. `monetization_type` vaut « Recommandation d'outil » ou « Prestation ».
+- 💬 **Réponse générée** : réponse publique sans lien (1 ou 2 outils, ou offre d'aide pour une prestation du profil) + message privé. `monetization_type` vaut « Recommandation d'outil » ou « Prestation ».
+- 🧾 **Brouillons honnêtes** : aucune expérience, équipe ou agence inventée. Un brouillon contenant « years of experience », « années d'expérience », « notre équipe », « our team » ou « agence », ou une recommandation d'outil qui offre un service (« I can help », « DM me »…), est refusé comme une réponse hors schéma (un nouvel essai, puis fournisseur suivant).
 - 🗂️ **Posts déjà vus** : un post rejeté n'est pas requalifié au passage suivant (table `seen_posts`).
 - 📢 **Alertes Telegram** : marquées envoyées seulement si Telegram répond OK ; une alerte en échec est renvoyée au plus 3 fois sur les passages suivants, puis abandonnée (logs).
 - 📊 **CRM local** : tableau de bord Flask pour suivre les opportunités.
@@ -41,7 +42,7 @@ cp .env.example .env
 - `APIFY_TOKEN` (ou `APIFY_API_TOKEN`) : sans token, les sources Apify sont sautées et c'est écrit dans les logs
 - `ENABLED_PLATFORMS=x` : plateformes actives (`x`, `tiktok`, `instagram`)
 - `MIN_SCORE=5` : score minimum pour une alerte Telegram (et pour l'AUDITOR)
-- `MAX_QUERIES_PER_RUN=6` : requêtes par passage (rotation sur les 8)
+- `MAX_QUERIES_PER_RUN=6` : requêtes par passage (rotation sur les 26)
 - `MAX_COST_PER_RUN=1.0` : plafond de coût LLM par passage, calculé avec les tokens réels et les prix par modèle (`ARCHITECTURE_MULTI_FOURNISSEURS.md`). Un modèle sans prix connu est refusé au démarrage.
 - `MAX_ALERT_RETRIES=3` : renvois maximum d'une alerte en échec
 - `AUDIT_MIN_SCORE=5`, `AUDIT_MAX_GAP=4` : pas d'alerte Telegram si l'audit est < 5, si l'écart QUALIFIER/AUDITOR est de 4 points ou plus, ou si l'audit a échoué ; l'opportunité est stockée avec le statut **« À vérifier »** (filtre et compteur dans le tableau de bord)
