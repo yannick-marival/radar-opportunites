@@ -38,7 +38,8 @@ cp .env.example .env
 
 **Optionnel :**
 - `FILTER_PROVIDERS`, `QUALIFIER_PROVIDERS`, `AUDITOR_PROVIDERS` : vides = modèles par défaut ci-dessus
-- `DDG_BACKENDS` : moteurs interrogés par ddgs, **un par un et dans cet ordre**, résultats fusionnés (défaut : `google,yahoo,yandex,bing`). Un seul appel multi-moteurs perdait les résultats de Google dès qu'un moteur rapide échouait (0 résultat intermittent sur les requêtes anglaises).
+- `DDG_BACKENDS` : moteurs interrogés par ddgs, **un par un et dans cet ordre**, résultats fusionnés (défaut : `yahoo,duckduckgo,brave,startpage,mojeek`, les seuls noms valides en ddgs 9.16 ; un nom inconnu est ignoré avec un log, jamais de repli sur « auto »/Wikipédia).
+- `DDG_EMPTY_RETRIES=2`, `DDG_RETRY_PAUSE=5` : un passage à 0 résultat est rejoué jusqu'à 2 fois après 5 s. Yahoo, seul moteur qui renvoie des tweets, répond environ 1 fois sur 3 pour une même requête.
 - `APIFY_TOKEN` (ou `APIFY_API_TOKEN`) : sans token, les sources Apify sont sautées et c'est écrit dans les logs
 - `ENABLED_PLATFORMS=x` : plateformes actives (`x`, `tiktok`, `instagram`)
 - `MIN_SCORE=5` : score minimum pour une alerte Telegram (et pour l'AUDITOR)

@@ -75,6 +75,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(requests.Session, "request", _blocked)
     import scrapers
     monkeypatch.setattr(scrapers, "DDGS", _blocked)
+    monkeypatch.setattr(config, "DDG_RETRY_PAUSE", 0)
     import llm_client
     monkeypatch.setattr(llm_client.genai, "Client", _blocked)
 

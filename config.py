@@ -106,10 +106,14 @@ APIFY_ACTORS = {
 }
 
 # Moteurs web interrogés par ddgs pour la collecte X, un par un et DANS CET
-# ORDRE (voir scrapers._ddg_text). Diagnostic du 2026-11-23 sur site:x.com:
-# google et yahoo répondent à chaque fois, yandex et bing souvent;
-# duckduckgo, brave et mojeek échouent presque toujours. Wikipédia est exclu.
-DDG_BACKENDS = os.getenv("DDG_BACKENDS") or "google,yahoo,yandex,bing"
+# ORDRE (voir scrapers._ddg_text). Noms valides en ddgs 9.16: yahoo,
+# duckduckgo, brave, startpage, mojeek (google, bing et yandex n'existent pas:
+# ddgs les ignorait). Diagnostic du 2026-11-23 sur site:x.com: seul yahoo
+# renvoie des tweets, environ 1 appel sur 3; les autres restent vides.
+DDG_BACKENDS = os.getenv("DDG_BACKENDS") or "yahoo,duckduckgo,brave,startpage,mojeek"
+# Passage vide (0 résultat) rejoué jusqu'à DDG_EMPTY_RETRIES fois, après une pause
+DDG_EMPTY_RETRIES = int(os.getenv("DDG_EMPTY_RETRIES") or "2")
+DDG_RETRY_PAUSE = float(os.getenv("DDG_RETRY_PAUSE") or "5")
 
 # Limites de collecte (pour économiser les crédits Apify)
 COLLECTION_LIMITS = {

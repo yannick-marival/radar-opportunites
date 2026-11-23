@@ -306,9 +306,62 @@ def scrape_x_apify(query: str) -> List[Dict[str, Any]]:
 
 _NO_RESULTS = "No results found."
 
+try:
+    from ddgs.engines import ENGINES as _DDG_ENGINES
+    # Moteurs web texte réellement disponibles dans la version installée de ddgs
+    # (encyclopédies exclues: inutiles pour des tweets).
+    DDG_VALID_ENGINES = set(_DDG_ENGINES["text"]) - {"wikipedia", "grokipedia"}
+except Exception:  # ancien paquet duckduckgo_search
+    DDG_VALID_ENGINES = None
+
 
 def _ddg_engines() -> List[str]:
-    return [e.strip() for e in config.DDG_BACKENDS.split(",") if e.strip()]
+    """Moteurs de config.DDG_BACKENDS, dans l'ordre, sans les noms inconnus.
+
+    Un nom inconnu de ddgs (ex. google, bing, yandex en 9.16) n'est pas une
+    erreur pour ddgs: il le saute, et si plus aucun nom n'est valide il passe
+    en « auto » (Wikipédia d'abord). On l'écarte donc nous-mêmes, avec un log.
+    """
+    wanted = [e.strip() for e in config.DDG_BACKENDS.split(",") if e.strip()]
+    if DDG_VALID_ENGINES is None:
+        return wanted
+    engines = [e for e in wanted if e in DDG_VALID_ENGINES]
+    unknown = [e for e in wanted if e not in DDG_VALID_ENGINES]
+    if unknown:
+        print(f"    ⚠️ ddgs: moteur(s) inconnu(s) ou exclu(s) ignoré(s): {', '.join(unknown)} "
+              f"(disponibles: {', '.join(sorted(DDG_VALID_ENGINES))})")
+    if not engines:
+        engines = ["yahoo"]
+        print("    ⚠️ ddgs: aucun moteur valide dans DDG_BACKENDS, repli sur yahoo")
+    return engines
+
+
+def _ddg_pass(ddgs_query: str, engines: List[str], limit: int):
+    """Un passage: chaque moteur interrogé seul, dans l'ordre; résultats fusionnés."""
+    merged: Dict[str, Dict[str, Any]] = {}
+    errors = []
+    for engine in engines:
+        try:
+            with DDGS() as ddgs:
+                rows = list(ddgs.text(
+                    ddgs_query,
+                    region="wt-wt",
+                    safesearch="off",
+                    timelimit="w",  # 7 derniers jours
+                    max_results=limit,
+                    backend=engine,
+                ))
+        except Exception as e:
+            if str(e) != _NO_RESULTS:
+                errors.append(f"{engine}: {type(e).__name__}: {str(e)[:120]}")
+            continue
+        for row in rows:
+            merged.setdefault(row.get("href") or repr(row), row)
+        if len(merged) >= limit:
+            break
+    for message in errors:
+        print(f"    ⚠️ ddgs, moteur en échec (ignoré): {message}")
+    return list(merged.values())[:limit], len(errors)
 
 
 def _ddg_text(ddgs_query: str) -> List[Dict[str, Any]]:
@@ -317,48 +370,28 @@ def _ddg_text(ddgs_query: str) -> List[Dict[str, Any]]:
     Pourquoi un appel par moteur: avec plusieurs moteurs dans un même appel,
     ddgs les mélange (l'ordre configuré est ignoré), en lance 4 en parallèle et
     rend la main dès qu'un moteur lève une erreur: un moteur qui échoue vite
-    (duckduckgo, brave, mojeek...) fait perdre les résultats de Google ou Yahoo.
-    D'où les 0 résultats intermittents sur les requêtes anglaises.
+    fait perdre les résultats des autres.
 
-    - Résultats fusionnés (dédoublonnés par URL) jusqu'à 30.
-    - Un moteur en échec est affiché et ignoré; « No results found. » = 0, sans log.
-    - Si TOUS les moteurs sont en erreur, UN seul nouvel essai, puis [] avec un log clair.
+    Pourquoi plusieurs passages: diagnostic du 2026-11-23, Yahoo (seul moteur
+    qui renvoie des tweets depuis ce poste) répond environ 1 fois sur 3 pour une
+    même requête, 0 résultat sinon. Un passage vide est donc rejoué jusqu'à
+    config.DDG_EMPTY_RETRIES fois, après config.DDG_RETRY_PAUSE secondes.
     """
     engines = _ddg_engines()
     limit = config.COLLECTION_LIMITS["duckduckgo"]
-    for attempt in (1, 2):
-        merged: Dict[str, Dict[str, Any]] = {}
-        errors = []
-        for engine in engines:
-            try:
-                with DDGS() as ddgs:
-                    rows = list(ddgs.text(
-                        ddgs_query,
-                        region="wt-wt",
-                        safesearch="off",
-                        timelimit="w",  # 7 derniers jours
-                        max_results=limit,
-                        backend=engine,
-                    ))
-            except Exception as e:
-                if str(e) != _NO_RESULTS:
-                    errors.append(f"{engine}: {type(e).__name__}: {str(e)[:120]}")
-                continue
-            for row in rows:
-                merged.setdefault(row.get("href") or repr(row), row)
-            if len(merged) >= limit:
-                break
-
-        for message in errors:
-            print(f"    ⚠️ ddgs, moteur en échec (ignoré): {message}")
-
-        if merged or len(errors) < len(engines):
-            return list(merged.values())[:limit]
-        if attempt == 1:
-            print("    ⚠️ ddgs: requête en échec sur tous les moteurs, nouvel essai unique...")
+    retries = config.DDG_EMPTY_RETRIES
+    for attempt in range(retries + 1):
+        results, failed = _ddg_pass(ddgs_query, engines, limit)
+        if results:
+            if attempt:
+                print(f"    ✅ ddgs: {len(results)} résultat(s) au nouvel essai {attempt}/{retries}")
+            return results
+        cause = "tous les moteurs en échec" if failed == len(engines) else "0 résultat"
+        if attempt < retries:
+            print(f"    ↻ ddgs: {cause}, nouvel essai {attempt + 1}/{retries} dans {config.DDG_RETRY_PAUSE} s...")
+            time.sleep(config.DDG_RETRY_PAUSE)
         else:
-            print("    ❌ ddgs: requête abandonnée après un nouvel essai "
-                  "(tous les moteurs en échec), on passe à la suite")
+            print(f"    ❌ ddgs: {cause} après {retries} nouvel(s) essai(s), requête abandonnée, on passe à la suite")
     return []
 
 
