@@ -1,206 +1,119 @@
-# 🎯 Radar d'Opportunités Commerciales
+# 🎯 Radar d'Opportunités
 
-Système automatisé de détection et qualification d'opportunités B2B/affiliation sur **TikTok, Instagram et X (Twitter)**.
+Repère sur **X (Twitter)** les personnes qui demandent une recommandation d'outil ou de logiciel, les qualifie avec des LLM et propose une réponse qui **recommande un outil** (affiliation), sans vendre de prestation.
 
 ## ✨ Fonctionnalités
 
-- 📡 **Collecte multi-plateformes** : TikTok, Instagram, X via Apify + DuckDuckGo (gratuit)
-- 🤖 **Qualification IA** : Filtre automatique des vraies opportunités avec Google Gemini
-- 💬 **Réponses générées** : Scripts de réponse publique + DM prêts à copier-coller
-- 📊 **CRM intégré** : Dashboard web pour gérer vos opportunités
-- 📢 **Alertes Telegram** : Notifications instantanées des opportunités high-score
-- ☁️ **Automatisation GitHub Actions** : Exécution gratuite 24h/24 toutes les 3h
-- 💰 **Focus ROI** : 5 niches à forte marge (prestation + affiliation)
+- 📡 **Collecte X via DuckDuckGo** (gratuit, sans Apify). TikTok et Instagram sont désactivés par config, le code est conservé (`ENABLED_PLATFORMS`).
+- 🎯 **Une niche** : « Demande de recommandation d'outil », requêtes simples FR/EN (`alternative à`, `alternative to`, `quel logiciel pour`, `quel outil pour`, `best tool for`, `looking for a tool to`, `trop cher`, `too expensive`).
+- 🤖 **Qualification en cascade** : FILTER `groq:openai/gpt-oss-20b` → QUALIFIER `gemini:gemini-2.5-flash` → AUDITOR `groq:qwen/qwen3.8-27b` (voir `ARCHITECTURE_MULTI_FOURNISSEURS.md`).
+- 💬 **Réponse générée** : réponse publique qui recommande 1 à 3 outils, sans lien, + message privé optionnel.
+- 🗂️ **Posts déjà vus** : un post rejeté n'est pas requalifié au passage suivant (table `seen_posts`).
+- 📢 **Alertes Telegram** : marquées envoyées seulement si Telegram répond OK ; une alerte en échec est renvoyée au plus 3 fois sur les passages suivants, puis abandonnée (logs).
+- 📊 **CRM local** : tableau de bord Flask pour suivre les opportunités.
 
-## 🚀 Démarrage Rapide
+## 🚀 Démarrage
 
 ### 1. Installation
 
 ```bash
-# Cloner le projet
-cd radar-opportunites
-
-# Créer un environnement virtuel
 python -m venv .venv
-source .venv/bin/activate  # Sur Windows: .venv\Scripts\activate
-
-# Installer les dépendances
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 2. Configuration des clés API
-
-Copiez `.env.example` vers `.env` et remplissez vos clés :
+### 2. Configuration
 
 ```bash
 cp .env.example .env
 ```
 
-**Clés requises :**
-- `APIFY_TOKEN` : https://console.apify.com/account/integrations (compte gratuit)
-- `GEMINI_API_KEY` : https://aistudio.google.com/apikey (gratuit)
-- `TELEGRAM_BOT_TOKEN` : Créez un bot avec @BotFather sur Telegram
-- `TELEGRAM_CHAT_ID` : Envoyez un message à @userinfobot pour obtenir votre ID
+**Requis :**
+- `GROQ_API_KEY` : https://console.groq.com (FILTER et AUDITOR)
+- `GEMINI_API_KEY` : https://aistudio.google.com/apikey (QUALIFIER)
+- `TELEGRAM_BOT_TOKEN` : bot créé avec @BotFather
+- `TELEGRAM_CHAT_ID` : votre ID (@userinfobot)
 
 **Optionnel :**
-- `USE_APIFY_X=false` : Utilise DuckDuckGo gratuit pour X au lieu d'Apify
-- `MIN_SCORE=7` : Score minimum pour recevoir une notification
+- `FILTER_PROVIDERS`, `QUALIFIER_PROVIDERS`, `AUDITOR_PROVIDERS` : vides = modèles par défaut ci-dessus
+- `APIFY_TOKEN` (ou `APIFY_API_TOKEN`) : sans token, les sources Apify sont sautées et c'est écrit dans les logs
+- `ENABLED_PLATFORMS=x` : plateformes actives (`x`, `tiktok`, `instagram`)
+- `MIN_SCORE=7` : score minimum pour une alerte Telegram (et pour l'AUDITOR)
+- `MAX_QUERIES_PER_RUN=6` : requêtes par passage (rotation sur les 8)
+- `MAX_COST_PER_RUN=1.0` : plafond de coût LLM par passage (voir la limite dans `ARCHITECTURE_MULTI_FOURNISSEURS.md`)
+- `MAX_ALERT_RETRIES=3` : renvois maximum d'une alerte en échec
 
-### 3. Test en mode démo
+### 3. Dry-run
 
 ```bash
 python radar.py --dry-run
 ```
 
-✅ Teste tout le pipeline avec des données simulées (sans API)
+Données de démonstration, **aucun appel d'API** (ni DuckDuckGo, ni LLM, ni Telegram) et base SQLite temporaire : le vrai `leads.db` n'est ni lu ni modifié.
 
-### 4. Première collecte réelle
+### 4. Vrai passage
 
 ```bash
 python radar.py
 ```
 
-Le radar va :
-1. Collecter sur TikTok, Instagram et X
-2. Qualifier chaque post avec Gemini
-3. Stocker les opportunités dans `leads.db`
-4. Envoyer des notifications Telegram
+1. Collecte X via DuckDuckGo (requêtes de la rotation)
+2. FILTER → QUALIFIER → AUDITOR sur les posts jamais vus
+3. Stockage dans `leads.db`
+4. Alertes Telegram (et renvoi des alertes en échec des passages précédents)
 
-### 5. Lancer le dashboard CRM
+Le rapport final indique le nombre de résultats DuckDuckGo et l'âge du tweet le plus récent.
+
+### 5. Tableau de bord
 
 ```bash
 python dashboard.py
 ```
 
-👉 Ouvrez http://127.0.0.1:5000 dans votre navigateur
+👉 http://127.0.0.1:5000
 
-## 📊 Dashboard CRM
+## ☁️ GitHub Actions
 
-Interface web moderne pour gérer vos opportunités :
+Le workflow `.github/workflows/radar.yml` est en **déclenchement manuel uniquement** (`workflow_dispatch`) tant que ses défauts connus ne sont pas corrigés (voir le commentaire en tête du fichier).
 
-- **KPIs en temps réel** : Total, Taux de conversion, Revenu généré
-- **Filtres** : Par plateforme, statut, score
-- **Actions rapides** :
-  1. Ouvrir le post original
-  2. Copier la réponse publique
-  3. Copier le script DM
-- **Suivi** : Changement de statut (Nouveau → Contacté → Gagné)
-- **Comptabilité** : Tracking du revenu généré
+Secrets : `GROQ_API_KEY`, `GEMINI_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `DB_ENCRYPTION_KEY`, optionnellement `APIFY_TOKEN`. Variables : `FILTER_PROVIDERS`, `QUALIFIER_PROVIDERS`, `AUDITOR_PROVIDERS`, `MAX_COST_PER_RUN`.
 
-## ☁️ Automatisation GitHub Actions
-
-Le workflow `.github/workflows/radar.yml` exécute le radar automatiquement.
-
-### Configuration des secrets GitHub
-
-1. Allez dans votre repo GitHub → **Settings** → **Secrets and variables** → **Actions**
-2. Ajoutez ces secrets :
-   - `APIFY_TOKEN`
-   - `GEMINI_API_KEY`
-   - `TELEGRAM_BOT_TOKEN`
-   - `TELEGRAM_CHAT_ID`
-   - `USE_APIFY_X` (optionnel, défaut: `false`)
-   - `MIN_SCORE` (optionnel, défaut: `7`)
-
-Le radar s'exécutera toutes les 3h et commitera `leads.db` automatiquement.
-
-## 🎯 Les 5 Niches Configurées
-
-1. **Montage Vidéo / UGC** : Monétisation par drop-servicing ($300-1000/projet)
-2. **Urgence E-commerce / Shopify** : Développement rapide ($500-2000)
-3. **Automatisation IA / No-Code** : Make.com, n8n, Zapier ($1000-1500)
-4. **Création Web / Landing Page** : Sites vitrine ($300-800)
-5. **Affiliation Outils IA / SaaS** : Commissions récurrentes ($30-100/mois)
-
-## 🔧 Structure du Projet
+## 🔧 Structure
 
 ```
 radar-opportunites/
-├── config.py              # Configuration des niches et API
-├── database.py            # Gestion SQLite (thread-safe, WAL mode)
-├── scrapers.py            # Collecte TikTok, Instagram, X
-├── ai_qualifier.py        # Qualification IA avec Gemini
-├── notifier.py            # Notifications Telegram
-├── radar.py               # Orchestrateur principal
-├── dashboard.py           # Interface CRM Flask
-├── leads.db               # Base de données SQLite
-├── requirements.txt       # Dépendances Python
-├── .env                   # Vos clés API (non versionné)
-└── .github/workflows/
-    └── radar.yml          # Automatisation CI/CD
+├── config.py              # Niche, requêtes, plateformes, paramètres
+├── llm_client.py          # Client multi-fournisseurs (FILTER/QUALIFIER/AUDITOR)
+├── ai_qualifier.py        # Cascade de qualification, posts déjà vus
+├── scrapers.py            # Collecte X (DuckDuckGo, Apify), TikTok/Instagram conservés
+├── database.py            # SQLite (WAL), opportunités, seen_posts, alertes
+├── notifier.py            # Alertes Telegram
+├── radar.py               # Orchestrateur
+├── dashboard.py           # CRM Flask
+├── tests/                 # Tests (base temporaire, réseau bloqué) + mutation_check.py
+└── .github/workflows/radar.yml
 ```
 
-## 🛠️ Commandes Utiles
+## 🧪 Tests
 
 ```bash
-# Test du scraper sans API
-python scrapers.py
-
-# Test de l'IA de qualification
-python ai_qualifier.py
-
-# Test de notification Telegram
-python notifier.py
-
-# Test de la base de données
-python database.py
-
-# Mode démo complet
-python radar.py --dry-run
-
-# Collecte réelle
-python radar.py
-
-# Dashboard CRM
-python dashboard.py
+python -m pytest -q tests          # tests (n'écrivent jamais dans leads.db)
+python tests/mutation_check.py     # contrôle par mutation (copies temporaires)
 ```
 
-## 💡 Conseils d'Utilisation
+## 💡 Conseils
 
-### Répondre aux opportunités
-1. Ouvrez le dashboard : http://127.0.0.1:5000
-2. Cliquez sur "Ouvrir le post" pour voir l'original
-3. Copiez la "Réponse suggérée" et postez-la en commentaire
-4. Quand la personne répond, copiez le "Script DM" pour closer
-5. Mettez à jour le statut et le revenu dans le CRM
+- ❌ Pas de lien dans la réponse publique ; un lien d'affiliation éventuel seulement en privé.
+- ✅ Recommandez honnêtement l'outil qui répond au besoin exprimé.
+- Ajustez `MIN_SCORE` selon votre sélectivité, les requêtes dans `config.py`.
 
-### Optimiser la collecte
-- **Économiser les crédits Apify** : Utilisez `USE_APIFY_X=false` pour X
-- **Cibler les opportunités** : Ajustez `MIN_SCORE` selon votre sélectivité
-- **Personnaliser les niches** : Éditez `config.py` avec vos propres mots-clés
+## ❓ Dépannage
 
-### Éviter le shadowban
-- ❌ **NE JAMAIS** mettre de lien dans la réponse publique
-- ✅ Apportez de la valeur immédiate (micro-conseil)
-- ✅ Invitez naturellement en DM
-- ✅ Envoyez le lien d'affiliation/offre en privé uniquement
-
-## 📈 Métriques de Succès
-
-Avec ce système, vous devriez viser :
-- **10-20 opportunités qualifiées/jour** (score ≥7)
-- **Taux de réponse : 20-30%** (1 réponse sur 3-5 messages)
-- **Taux de conversion : 10-20%** (1 vente sur 5-10 discussions)
-- **Revenu mensuel : 2000-5000 CHF** (10-15 ventes/mois)
-
-## ❓ Support & Troubleshooting
-
-### "APIFY_TOKEN manquant"
-→ Vérifiez que `.env` existe et contient votre token Apify
-
-### "Rate limit exceeded"
-→ Si vous utilisez le plan gratuit Apify, espacez vos collectes (toutes les 3h minimum)
-
-### "Aucune opportunité détectée"
-→ Normal au début. L'IA est stricte et rejette 80-90% du bruit. Continuez les collectes.
-
-### Le dashboard ne charge pas
-→ Vérifiez que `leads.db` existe. Lancez d'abord `python radar.py --dry-run`
+- **« Apify: aucun token »** : normal en mode X via DuckDuckGo.
+- **« Gemini échec (402) »** : crédits prépayés Gemini épuisés, à recharger dans AI Studio. Les posts concernés ne sont pas marqués vus et seront requalifiés au passage suivant.
+- **« Aucune opportunité »** : normal au début, le FILTER rejette la plupart des résultats.
+- **Le tableau de bord est vide** : lancez d'abord un vrai passage (le dry-run n'écrit pas dans `leads.db`).
 
 ## 📄 Licence
 
-Ce projet est destiné à un usage personnel/commercial. Respectez les ToS des plateformes (TikTok, Instagram, X).
-
----
-
-**🎯 Bon hunting d'opportunités !**
+Usage personnel/commercial. Respectez les conditions d'utilisation de X.
