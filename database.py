@@ -77,6 +77,7 @@ def init_database():
                 status TEXT DEFAULT 'Nouveau',
                 revenue REAL DEFAULT 0.0,
                 notified INTEGER DEFAULT 0,
+                notify_attempts INTEGER DEFAULT 0,
                 audit_score INTEGER,
                 confidence TEXT,
                 auditor_model TEXT
@@ -97,6 +98,11 @@ def init_database():
 
         try:
             conn.execute("ALTER TABLE opportunities ADD COLUMN auditor_model TEXT")
+        except sqlite3.OperationalError:
+            pass
+
+        try:
+            conn.execute("ALTER TABLE opportunities ADD COLUMN notify_attempts INTEGER DEFAULT 0")
         except sqlite3.OperationalError:
             pass
 
@@ -218,6 +224,41 @@ def mark_as_notified(opportunity_id: int):
             (opportunity_id,)
         )
         conn.commit()
+
+
+# notified: 0 = à envoyer / en échec, 1 = envoyée (Telegram OK), -1 = abandonnée
+def record_alert_attempt(opportunity_id: int, sent: bool) -> int:
+    """Compte une tentative d'envoi; marque envoyée si Telegram a répondu OK.
+    Retourne le nombre total de tentatives."""
+    with get_db() as conn:
+        conn.execute("""
+            UPDATE opportunities
+            SET notify_attempts = COALESCE(notify_attempts, 0) + 1,
+                notified = CASE WHEN ? THEN 1 ELSE notified END
+            WHERE id = ?
+        """, (1 if sent else 0, opportunity_id))
+        row = conn.execute(
+            "SELECT notify_attempts FROM opportunities WHERE id = ?", (opportunity_id,)
+        ).fetchone()
+        return row["notify_attempts"] if row else 0
+
+
+def get_alerts_to_retry(min_score: int, max_retries: int) -> List[Dict[str, Any]]:
+    """Alertes déjà tentées au moins une fois, non envoyées, avec des renvois restants."""
+    with get_db() as conn:
+        cursor = conn.execute("""
+            SELECT * FROM opportunities
+            WHERE notified = 0 AND score >= ?
+              AND notify_attempts >= 1 AND notify_attempts <= ?
+            ORDER BY created_at, id
+        """, (min_score, max_retries))
+        return [dict(row) for row in cursor.fetchall()]
+
+
+def mark_alert_abandoned(opportunity_id: int):
+    """Plus aucun renvoi pour cette alerte."""
+    with get_db() as conn:
+        conn.execute("UPDATE opportunities SET notified = -1 WHERE id = ?", (opportunity_id,))
 
 
 def get_all_opportunities(

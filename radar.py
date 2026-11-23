@@ -110,6 +110,36 @@ def collect_queries(queries: list) -> list:
     return raw_posts
 
 
+def retry_failed_alerts() -> int:
+    """Renvoie les alertes en échec des passages précédents (une tentative par
+    passage, au plus config.MAX_ALERT_RETRIES renvois), puis les abandonne."""
+    max_retries = config.MAX_ALERT_RETRIES
+    pending = database.get_alerts_to_retry(config.MIN_SCORE, max_retries)
+    if not pending:
+        return 0
+    if not notifier.telegram_configured():
+        print(f"⚠️ {len(pending)} alerte(s) en attente, Telegram non configuré: pas de renvoi")
+        return 0
+
+    print(f"\n🔁 Renvoi de {len(pending)} alerte(s) Telegram en échec...")
+    resent = 0
+    for opp in pending:
+        ok = notifier.send_telegram_notification(opp)
+        attempts = database.record_alert_attempt(opp["id"], ok)
+        retry_number = attempts - 1
+        if ok:
+            resent += 1
+            print(f"  ✅ Alerte #{opp['id']} envoyée au renvoi {retry_number}/{max_retries}")
+        elif retry_number >= max_retries:
+            database.mark_alert_abandoned(opp["id"])
+            print(f"  ⛔ Alerte #{opp['id']} abandonnée: {attempts} tentatives en échec "
+                  f"(envoi initial + {max_retries} renvois)")
+        else:
+            print(f"  ⚠️ Alerte #{opp['id']}: renvoi {retry_number}/{max_retries} en échec, "
+                  f"nouvel essai au prochain passage")
+    return resent
+
+
 def run_radar(dry_run: bool = False):
     """
     Exécute un cycle complet du radar d'opportunités avec rotation des requêtes.
@@ -152,6 +182,9 @@ def _run_radar(dry_run: bool):
     except Exception as e:
         print(f"❌ Erreur initialisation BD: {str(e)}")
         return
+
+    # Alertes en échec lors des passages précédents
+    total_resent = 0 if dry_run else retry_failed_alerts()
 
     # Statistiques globales
     scrapers.reset_run_stats()
@@ -274,13 +307,18 @@ def _run_radar(dry_run: bool):
 
                 if to_notify and dry_run:
                     print(f"  🧪 Dry-run: {len(to_notify)} alerte(s) Telegram simulée(s), rien envoyé")
+                elif to_notify and not notifier.telegram_configured():
+                    print(f"  ⚠️ Telegram non configuré: {len(to_notify)} alerte(s) non envoyée(s)")
                 elif to_notify:
                     sent = notifier.notify_new_opportunities(to_notify)
                     total_notified += len(sent)
 
-                    # Marquer comme notifiées SEULEMENT celles que Telegram a acceptées
-                    for opp in sent:
-                        database.mark_as_notified(opp["db_id"])
+                    # Chaque envoi compte une tentative; seules les alertes que
+                    # Telegram a acceptées sont marquées envoyées. Les autres
+                    # seront renvoyées aux passages suivants (retry_failed_alerts).
+                    sent_ids = {opp["db_id"] for opp in sent}
+                    for opp in to_notify:
+                        database.record_alert_attempt(opp["db_id"], sent=opp["db_id"] in sent_ids)
                 else:
                     print(f"  ℹ️ Aucune opportunité ne dépasse le score minimum ({config.MIN_SCORE}/10)")
 
@@ -305,6 +343,7 @@ def _run_radar(dry_run: bool):
     print(f"✅ Opportunités qualifiées: {total_qualified}")
     print(f"🆕 Nouvelles opportunités: {total_new}")
     print(f"📢 Notifications envoyées: {total_notified}")
+    print(f"🔁 Alertes renvoyées avec succès: {total_resent}")
 
     # Statistiques de la base de données
     stats = database.get_stats()

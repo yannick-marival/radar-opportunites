@@ -100,9 +100,24 @@ MUTATIONS = [
 
     # Telegram
     ("toutes marquées notifiées", "radar.py",
-     "for opp in sent:", "for opp in to_notify:", "tests/test_telegram.py"),
+     'sent=opp["db_id"] in sent_ids)', "sent=True)", "tests/test_telegram.py"),
     ("ok:false accepté", "notifier.py",
      'body.get("ok") is not True', "False", "tests/test_telegram.py"),
+
+    # Renvoi des alertes ratées
+    ("renvois sans limite SQL", "database.py",
+     "AND notify_attempts >= 1 AND notify_attempts <= ?", "AND notify_attempts >= 1 AND notify_attempts <= ? + 1",
+     "tests/test_alert_retry.py"),
+    ("abandon trop tard", "radar.py",
+     "elif retry_number >= max_retries:", "elif retry_number > max_retries:", "tests/test_alert_retry.py"),
+    ("abandon non marqué", "radar.py",
+     '            database.mark_alert_abandoned(opp["id"])\n', "", "tests/test_alert_retry.py"),
+    ("pas de renvoi", "radar.py",
+     "total_resent = 0 if dry_run else retry_failed_alerts()", "total_resent = 0",
+     "tests/test_alert_retry.py"),
+    ("tentative comptée sans Telegram", "radar.py",
+     "elif to_notify and not notifier.telegram_configured():", "elif False:",
+     "tests/test_alert_retry.py"),
 
     # Tableau de bord
     ("href non filtré", "dashboard.py",

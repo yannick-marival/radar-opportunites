@@ -12,6 +12,10 @@ def _escape_html(text: str) -> str:
     return html.escape(str(text))
 
 
+def telegram_configured() -> bool:
+    return bool(config.TELEGRAM_BOT_TOKEN and config.TELEGRAM_CHAT_ID)
+
+
 def _redact(text: str) -> str:
     """Retire le token du bot des messages d'erreur (l'URL de l'API le contient)."""
     if config.TELEGRAM_BOT_TOKEN:

@@ -41,6 +41,10 @@ MIN_SCORE = int(os.getenv("MIN_SCORE") or "7")
 MAX_QUERIES_PER_RUN = int(os.getenv("MAX_QUERIES_PER_RUN") or "6")
 MIN_APIFY_CREDIT_PCT = float(os.getenv("MIN_APIFY_CREDIT_PCT") or "10")
 
+# Alertes Telegram en échec: nombre maximum de renvois, un par passage
+# suivant, après l'envoi initial. Au-delà, l'alerte est abandonnée (logs).
+MAX_ALERT_RETRIES = int(os.getenv("MAX_ALERT_RETRIES") or "3")
+
 # Plateformes actives (séparées par des virgules): x, tiktok, instagram.
 # Par défaut X uniquement. Le code TikTok/Instagram est conservé: pour le
 # réactiver, ENABLED_PLATFORMS=x,tiktok,instagram.
