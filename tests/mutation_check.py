@@ -56,8 +56,8 @@ MUTATIONS = [
      "return prompt_tokens, max(completion_tokens, total - prompt_tokens)",
      "return prompt_tokens, completion_tokens", "tests/test_cost_cap.py"),
     ("démarrage non vérifié", "radar.py",
-     "        client = ai_qualifier.init_llm_client()\n    except llm_client.UnpricedModelError as e:",
-     "        client = type('C', (), {'max_cost_per_run': '?'})()\n    except llm_client.UnpricedModelError as e:",
+     "    # Prix des modèles vérifiés avant tout appel (fail closed)\n    try:\n        client = ai_qualifier.init_llm_client()\n",
+     "    # Prix des modèles vérifiés avant tout appel (fail closed)\n    try:\n        client = type('C', (), {'max_cost_per_run': '?'})()\n",
      "tests/test_cost_cap.py"),
 
     # X uniquement
