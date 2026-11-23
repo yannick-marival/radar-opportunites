@@ -1,13 +1,14 @@
 # 🎯 Radar d'Opportunités
 
-Repère sur **X (Twitter)** les personnes qui demandent une recommandation d'outil ou de logiciel, les qualifie avec des LLM et propose une réponse qui **recommande un outil** (affiliation), sans vendre de prestation.
+Repère sur **X (Twitter)** deux types de demandes, les qualifie avec des LLM et prépare une réponse : **recommandation d'outil** (affiliation) ou **prestation** (prestataire, freelance, dépannage urgent, création sur mesure : montage vidéo, site web, Shopify, automatisation IA).
 
 ## ✨ Fonctionnalités
 
 - 📡 **Collecte X via DuckDuckGo** (gratuit, sans Apify). TikTok et Instagram sont désactivés par config, le code est conservé (`ENABLED_PLATFORMS`).
-- 🎯 **Une niche** : « Demande de recommandation d'outil », requêtes simples FR/EN (`alternative à`, `alternative to`, `quel logiciel pour`, `quel outil pour`, `best tool for`, `looking for a tool to`, `trop cher`, `too expensive`).
+- 🎯 **Deux niches**, 20 requêtes FR/EN en rotation : « Demande de recommandation d'outil » (`alternative à`, `alternative to`, `quel logiciel pour`, `best tool for`, `trop cher`…) et « Demande de prestation » (`cherche un monteur vidéo`, `need a shopify developer`, `urgent help with my website`, `looking for a freelancer`…). Voir `config.py`.
+- 🦆 **DuckDuckGo** : 30 résultats par requête, 7 derniers jours.
 - 🤖 **Qualification en cascade** : FILTER `groq:openai/gpt-oss-20b` → QUALIFIER `gemini:gemini-2.5-flash` → AUDITOR `groq:qwen/qwen3.8-27b` (voir `ARCHITECTURE_MULTI_FOURNISSEURS.md`).
-- 💬 **Réponse générée** : réponse publique qui recommande 1 à 3 outils, sans lien, + message privé optionnel.
+- 💬 **Réponse générée** : réponse publique sans lien (1 à 3 outils, ou offre d'aide pour une prestation) + message privé. `monetization_type` vaut « Recommandation d'outil » ou « Prestation ».
 - 🗂️ **Posts déjà vus** : un post rejeté n'est pas requalifié au passage suivant (table `seen_posts`).
 - 📢 **Alertes Telegram** : marquées envoyées seulement si Telegram répond OK ; une alerte en échec est renvoyée au plus 3 fois sur les passages suivants, puis abandonnée (logs).
 - 📊 **CRM local** : tableau de bord Flask pour suivre les opportunités.
@@ -39,7 +40,7 @@ cp .env.example .env
 - `DDG_BACKENDS` : moteurs interrogés par ddgs (défaut sans Wikipédia : `duckduckgo,bing,brave,google,mojeek,yahoo,yandex`)
 - `APIFY_TOKEN` (ou `APIFY_API_TOKEN`) : sans token, les sources Apify sont sautées et c'est écrit dans les logs
 - `ENABLED_PLATFORMS=x` : plateformes actives (`x`, `tiktok`, `instagram`)
-- `MIN_SCORE=7` : score minimum pour une alerte Telegram (et pour l'AUDITOR)
+- `MIN_SCORE=5` : score minimum pour une alerte Telegram (et pour l'AUDITOR)
 - `MAX_QUERIES_PER_RUN=6` : requêtes par passage (rotation sur les 8)
 - `MAX_COST_PER_RUN=1.0` : plafond de coût LLM par passage, calculé avec les tokens réels et les prix par modèle (`ARCHITECTURE_MULTI_FOURNISSEURS.md`). Un modèle sans prix connu est refusé au démarrage.
 - `MAX_ALERT_RETRIES=3` : renvois maximum d'une alerte en échec

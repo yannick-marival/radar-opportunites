@@ -84,8 +84,28 @@ MUTATIONS = [
     # Niche unique et prompt
     ("requête manquante", "config.py",
      '            "trop cher",\n', "", "tests/test_niche.py"),
-    ("prompt prestation", "llm_client.py",
-     "PAS de leur vendre une prestation", "et de leur vendre une prestation", "tests/test_niche.py"),
+    ("MIN_SCORE à 7", "config.py",
+     'MIN_SCORE = int(os.getenv("MIN_SCORE") or "5")', 'MIN_SCORE = int(os.getenv("MIN_SCORE") or "7")',
+     "tests/test_niche.py"),
+    ("monetization_type libre", "llm_client.py",
+     """monetization_type: Literal["Recommandation d'outil", "Prestation"]""", "monetization_type: str",
+     "tests/test_niche.py"),
+    ("requête prestation manquante", "config.py",
+     '            "need a shopify developer",\n', "", "tests/test_niche.py"),
+    ("FILTER refuse les prestataires", "llm_client.py",
+     """"ou la recherche d'un prestataire, d'un freelance, d'un dépannage urgent ou d'une """",
+     """"(recherche d'un prestataire = 'non'), d'un freelance, d'un dépannage urgent ou d'une """",
+     "tests/test_niche.py"),
+    ("QUALIFIER sans type Prestation", "llm_client.py",
+     "TYPE 2, « Prestation »", "TYPE 2, « Autre »", "tests/test_niche.py"),
+
+    # Rapport par requête
+    ("coût par requête nul", "ai_qualifier.py",
+     'stat["cost"] = client.total_cost - cost_before', 'stat["cost"] = 0.0', "tests/test_query_report.py"),
+    ("alertes par requête non comptées", "radar.py",
+     '_query_stat(opp.get("query", "?"))["alerts"] += 1', "pass", "tests/test_query_report.py"),
+    ("DDG par requête non compté", "radar.py",
+     'stat["ddg"] += scrapers.RUN_STATS["ddg_results"] - ddg_before', "pass", "tests/test_query_report.py"),
 
     # Identifiants X
     ("repli ddg_<index>", "scrapers.py",

@@ -6,9 +6,9 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# Une seule niche: demande de recommandation d'outil (affiliation).
-# Requêtes simples, en français et en anglais.
+# Deux niches, requêtes simples en français et en anglais.
 NICHE_NAME = "Demande de recommandation d'outil"
+SERVICE_NICHE_NAME = "Demande de prestation"
 NICHES = {
     NICHE_NAME: {
         "keywords": [
@@ -23,7 +23,26 @@ NICHES = {
         ],
         # Utilisé seulement si Instagram est réactivé (ENABLED_PLATFORMS)
         "instagram_hashtags": ["saastools", "aitools", "productivitytools", "softwarerecommendation"]
-    }
+    },
+    # Prestataires, freelances, dépannages urgents, créations sur mesure
+    # (montage vidéo, site web, Shopify, automatisation IA)
+    SERVICE_NICHE_NAME: {
+        "keywords": [
+            "cherche un monteur vidéo",
+            "looking for a video editor",
+            "besoin d'un site web",
+            "need a website built",
+            "cherche un développeur Shopify",
+            "need a shopify developer",
+            "besoin d'aide urgent site",
+            "urgent help with my website",
+            "cherche un freelance",
+            "looking for a freelancer",
+            "automatiser avec l'IA",
+            "need someone to automate",
+        ],
+        "instagram_hashtags": ["needavideoeditor", "shopifyhelp", "webdesignneeded", "aiautomation"]
+    },
 }
 
 # API Keys et Tokens
@@ -37,7 +56,7 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 
 # Configuration
 USE_APIFY_X = os.getenv("USE_APIFY_X", "false").lower() == "true"
-MIN_SCORE = int(os.getenv("MIN_SCORE") or "7")
+MIN_SCORE = int(os.getenv("MIN_SCORE") or "5")
 MAX_QUERIES_PER_RUN = int(os.getenv("MAX_QUERIES_PER_RUN") or "6")
 MIN_APIFY_CREDIT_PCT = float(os.getenv("MIN_APIFY_CREDIT_PCT") or "10")
 

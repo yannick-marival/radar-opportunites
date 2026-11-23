@@ -9,7 +9,7 @@ RÈGLES NLPD:
 import os
 import re
 import time
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Literal
 from dataclasses import dataclass
 import requests
 from google import genai
@@ -80,11 +80,16 @@ def gemini_usage_tokens(usage: Any, prompt: str, content: str):
     return prompt_tokens, output
 
 
-FILTER_SYSTEM = ("Tu détectes les demandes de recommandation d'outil ou de logiciel. Autopromotion, "
-                 "annonce de produit, offre d'emploi ou recherche d'un prestataire = 'non'. "
+FILTER_SYSTEM = ("Tu détectes deux types de demandes: une recommandation d'outil ou de logiciel, "
+                 "ou la recherche d'un prestataire, d'un freelance, d'un dépannage urgent ou d'une "
+                 "création sur mesure (montage vidéo, site web, Shopify, automatisation IA). "
+                 "Autopromotion (l'auteur propose ses propres services ou son produit), annonce de produit, "
+                 "offre d'emploi salarié classique (CDI, stage) ou blague = 'non'. "
                  "Réponds uniquement par 'oui' ou 'non'.")
 FILTER_QUESTION = ("L'auteur de ce post demande-t-il une recommandation d'outil ou de logiciel "
-                   "(alternative à un outil, outil pour une tâche, outil actuel trop cher) ?")
+                   "(alternative, outil pour une tâche, outil actuel trop cher), ou cherche-t-il "
+                   "un prestataire, un freelance, un dépannage urgent ou une création sur mesure "
+                   "(montage vidéo, site web, Shopify, automatisation IA) ?")
 
 
 _YES_NO_RE = re.compile(r"^[\W_]*(oui|yes|non|no)\b", re.IGNORECASE)
@@ -122,7 +127,7 @@ class Qualification(BaseModel):
     is_opportunity: bool
     score: int = Field(ge=1, le=10)
     niche: str = Field(min_length=1)
-    monetization_type: str = Field(min_length=1)
+    monetization_type: Literal["Recommandation d'outil", "Prestation"]
     estimated_value: str = Field(min_length=1)
     summary: str = Field(min_length=1)
     suggested_reply: str = Field(min_length=1)
@@ -460,44 +465,54 @@ Le filtre a répondu « {verdict_word} ». Justifie ce verdict en une ligne."""}
         self.calls_count["qualifier"] += 1
 
         # Prompt système détaillé avec critères stricts
-        system_prompt = """Tu repères sur X les personnes qui demandent une recommandation d'outil ou de logiciel. Le but est de leur RECOMMANDER UN OUTIL adapté (éventuellement via un lien d'affiliation envoyé plus tard), PAS de leur vendre une prestation, du freelance ou un service.
+        system_prompt = """Tu repères sur X deux types de demandes et tu prépares une réponse adaptée:
 
-CE QUI EST UNE OPPORTUNITÉ:
-- L'auteur cherche une alternative à un outil ("alternative to Notion", "alternative à Canva")
-- L'auteur cherche un outil pour une tâche ("quel logiciel pour facturer", "best tool for scheduling posts")
-- L'auteur trouve son outil actuel trop cher et veut changer ("Zapier is too expensive")
+TYPE 1, « Recommandation d'outil »: l'auteur cherche un outil ou un logiciel.
+- Alternative à un outil ("alternative to Notion", "alternative à Canva")
+- Outil pour une tâche ("quel logiciel pour facturer", "best tool for scheduling posts")
+- Outil actuel trop cher ("Zapier is too expensive")
+Réponse: recommander 1 à 3 outils concrets (éventuellement en affiliation plus tard), sans proposer de service.
+
+TYPE 2, « Prestation »: l'auteur cherche quelqu'un pour faire le travail.
+- Prestataire ou freelance ("looking for a video editor", "cherche un développeur Shopify")
+- Dépannage urgent ("my Shopify checkout is broken", "site en panne")
+- Création sur mesure: montage vidéo, site web ou landing page, boutique Shopify, automatisation IA / no-code
+Réponse: proposer son aide de façon crédible et concrète.
 
 CE QUI N'EST PAS UNE OPPORTUNITÉ (rejeter):
-- Autopromotion, lancement ou annonce d'un produit ("we built an alternative to...")
-- Listes ou articles "top 10 tools" publiés par l'auteur, contenu marketing
-- L'auteur cherche un prestataire ou un freelance (pas un outil)
-- Offres d'emploi, blagues, mèmes, discussions générales sans demande
-- "trop cher" / "too expensive" qui ne concerne pas un outil ou un logiciel
+- Autopromotion: l'auteur propose ses propres services ou son produit ("I'm a freelance editor, DM me", "we built an alternative to...")
+- Listes ou articles "top 10 tools", contenu marketing
+- Offres d'emploi salarié classiques (CDI, stage, temps plein)
+- Blagues, mèmes, discussions générales sans demande
+- "trop cher" / "too expensive" qui ne concerne ni un outil ni une prestation
 
 SCORING (1-10):
-- 9-10: demande explicite, besoin précis (tâche, contraintes, budget ou outil actuel nommé), contexte pro
+- 9-10: demande explicite, besoin précis (tâche, contraintes, budget, délai ou outil actuel nommé), contexte pro
 - 7-8: demande claire mais contexte partiel
 - 5-6: demande réelle mais vague
-- 1-4: pas une vraie demande d'outil
+- 1-4: pas une vraie demande
 
-ESTIMATION DE VALEUR (affiliation): commission plausible si l'outil recommandé est adopté, en $ (ex: "20-60$ de commission"), ou "Non estimable".
+ESTIMATION DE VALEUR:
+- Recommandation d'outil: commission plausible si l'outil est adopté (ex: "20-60$ de commission")
+- Prestation: fourchette de prix réaliste (montage vidéo 50-200$/vidéo, site ou landing page 300-3000$, Shopify 200-2000$, automatisation 300-1500$)
+- ou "Non estimable"
 
 RÉPONSE JSON (schéma imposé, tous les champs obligatoires):
 - is_opportunity: booléen
 - score: entier de 1 à 10
-- niche: "Demande de recommandation d'outil"
-- monetization_type: "Recommandation d'outil"
+- niche: "Demande de recommandation d'outil" ou "Demande de prestation"
+- monetization_type: exactement "Recommandation d'outil" ou "Prestation"
 - estimated_value: texte
-- summary: 1 phrase en français, factuelle: quel outil est cherché et pour quoi
-- suggested_reply: réponse publique dans la langue du post, 2-3 lignes, qui recommande 1 à 3 outils concrets avec la raison en quelques mots. Honnête, SANS lien, sans proposer de service ni de prestation.
-- dm_closing_script: message privé en français, optionnel pour l'utilisateur, qui propose un court comparatif des outils recommandés. Aucune vente de service, pas de demande de budget."""
+- summary: 1 phrase en français, factuelle: ce qui est cherché et pour quoi
+- suggested_reply: réponse publique dans la langue du post, 2-3 lignes, SANS lien. Outil: recommande 1 à 3 outils avec la raison en quelques mots. Prestation: offre d'aide crédible, précise sur le besoin exprimé.
+- dm_closing_script: message privé en français. Outil: court comparatif des outils recommandés. Prestation: propose d'en discuter, demande le délai et le budget."""
 
         user_prompt = f"""POST À ANALYSER:
 Plateforme: {platform}
 Niche: {niche}
 Texte: {post_text}
 
-Ce post est-il une vraie demande de recommandation d'outil ? Quels outils recommander ?"""
+Ce post est-il une vraie demande d'outil ou de prestation ? Quelle réponse proposer ?"""
 
         for provider in providers:
             # Validation stricte: une réponse hors schéma a droit à UN seul
@@ -552,7 +567,7 @@ Ce post est-il une vraie demande de recommandation d'outil ? Quels outils recomm
 
         self.calls_count["auditor"] += 1
 
-        prompt = f"""Note de 1 à 10 cette demande de recommandation d'outil (10 = demande explicite et précise d'un outil ou logiciel, contexte pro; 1 = pas une demande d'outil, autopromo ou recherche de prestataire).
+        prompt = f"""Note de 1 à 10 cette demande (recommandation d'outil, ou recherche d'un prestataire, freelance, dépannage urgent ou création sur mesure). 10 = demande explicite et précise, contexte pro; 1 = pas une vraie demande, autopromotion ou offre d'emploi salarié.
 
 POST:
 Plateforme: {platform}
@@ -562,7 +577,7 @@ Texte: {post_text}
 Réponds uniquement par un nombre de 1 à 10."""
 
         messages = [
-            {"role": "system", "content": "Tu évalues des demandes de recommandation d'outil. Réponds uniquement par un nombre de 1 à 10."},
+            {"role": "system", "content": "Tu évalues des demandes d'outil ou de prestation. Réponds uniquement par un nombre de 1 à 10."},
             {"role": "user", "content": prompt}
         ]
 

@@ -1,20 +1,42 @@
-"""Une seule niche « demande de recommandation d'outil », prompt orienté outil et non prestation."""
+"""Deux niches: recommandation d'outil et prestation; prompts, schéma et MIN_SCORE."""
 import json
+
+import pytest
 
 import config
 import radar
-from llm_client import LLMClient, LLMResponse
+from llm_client import LLMClient, LLMResponse, parse_qualification
+from tests.test_llm_client import VALID
 
-EXPECTED_KEYWORDS = [
+TOOL_KEYWORDS = [
     "alternative à", "alternative to", "quel logiciel pour", "quel outil pour",
     "best tool for", "looking for a tool to", "trop cher", "too expensive",
 ]
+SERVICE_KEYWORDS = [
+    "cherche un monteur vidéo", "looking for a video editor",
+    "besoin d'un site web", "need a website built",
+    "cherche un développeur Shopify", "need a shopify developer",
+    "besoin d'aide urgent site", "urgent help with my website",
+    "cherche un freelance", "looking for a freelancer",
+    "automatiser avec l'IA", "need someone to automate",
+]
 
 
-def test_single_niche_with_simple_fr_en_queries():
-    assert list(config.NICHES) == ["Demande de recommandation d'outil"]
-    assert config.NICHES[config.NICHE_NAME]["keywords"] == EXPECTED_KEYWORDS
-    assert [q["keyword"] for q in radar.build_query_list()] == EXPECTED_KEYWORDS
+def test_two_niches_with_fr_en_queries_in_rotation():
+    assert list(config.NICHES) == ["Demande de recommandation d'outil", "Demande de prestation"]
+    assert config.NICHES[config.NICHE_NAME]["keywords"] == TOOL_KEYWORDS
+    assert config.NICHES[config.SERVICE_NICHE_NAME]["keywords"] == SERVICE_KEYWORDS
+    assert [q["keyword"] for q in radar.build_query_list()] == TOOL_KEYWORDS + SERVICE_KEYWORDS
+
+
+def test_min_score_default_is_5():
+    assert config.MIN_SCORE == 5
+
+
+def test_monetization_type_is_tool_or_service_only():
+    assert parse_qualification(json.dumps(VALID))["monetization_type"] == "Recommandation d'outil"
+    assert parse_qualification(json.dumps({**VALID, "monetization_type": "Prestation"}))
+    assert parse_qualification(json.dumps({**VALID, "monetization_type": "Affiliation SaaS"})) is None
 
 
 def _capture_prompts(monkeypatch):
@@ -33,22 +55,25 @@ def _capture_prompts(monkeypatch):
     return seen
 
 
-def test_qualifier_prompt_recommends_tool_not_service(monkeypatch):
+@pytest.mark.parametrize("phrase", [
+    "« Recommandation d'outil »", "« Prestation »", "Prestataire ou freelance", "Dépannage urgent",
+    "montage vidéo", "site web", "Shopify", "automatisation IA",
+])
+def test_qualifier_prompt_covers_tools_and_services(monkeypatch, phrase):
     seen = _capture_prompts(monkeypatch)
-    c = LLMClient()
-    c.qualify("alternative to Notion?", "X", config.NICHE_NAME)
-    system = seen["system"]
-    assert "RECOMMANDER UN OUTIL" in system
-    assert "PAS de leur vendre une prestation" in system
-    assert "Drop-servicing" not in system
-    assert "demande le budget" not in system.lower()
+    LLMClient().qualify("need a shopify developer asap", "X", config.SERVICE_NICHE_NAME)
+    assert phrase in seen["system"]
+    assert "PAS de leur vendre une prestation" not in seen["system"]
 
 
-def test_filter_and_audit_prompts_target_tool_requests(monkeypatch):
+def test_filter_and_audit_prompts_accept_services(monkeypatch):
     seen = _capture_prompts(monkeypatch)
     c = LLMClient()
-    c.filter("alternative to Notion?")
-    c.audit("alternative to Notion?", "X", config.NICHE_NAME, 8)
+    c.filter("need a shopify developer asap")
+    c.audit("need a shopify developer asap", "X", config.SERVICE_NICHE_NAME, 8)
     filt, audit = seen["openai"]
-    assert "recommandation d'outil" in filt
-    assert "recommandation d'outil" in audit
+    for prompt in (filt, audit):
+        assert "recommandation d'outil" in prompt
+        assert "prestataire" in prompt and "freelance" in prompt
+    assert "recherche d'un prestataire = 'non'" not in filt
+    assert "Autopromotion" in filt

@@ -148,16 +148,27 @@ def demo_qualification(post_text: str, niche: str) -> Dict[str, Any]:
     }
 
 
+# Mesures par post du dernier lot (requête d'origine, appels FILTER, coût,
+# qualifié), lues par radar.py pour le rapport par requête.
+LAST_BATCH_STATS: list = []
+
+
 def process_posts_batch(posts: list, niche_name: str, dry_run: bool = False) -> list:
     """
     Traite un lot de posts et retourne uniquement les opportunités qualifiées.
     En dry_run, la qualification est simulée sans aucun appel d'API.
     """
     opportunities = []
+    LAST_BATCH_STATS.clear()
+    client = None if dry_run else _get_llm_client()
 
     print(f"\n🤖 Qualification IA de {len(posts)} posts pour '{niche_name}'...")
 
     for idx, post in enumerate(posts, 1):
+        filter_before = client.calls_count["filter"] if client else 0
+        cost_before = client.total_cost if client else 0.0
+        stat = {"query": post.get("query", "?"), "filter": 0, "cost": 0.0, "qualified": False}
+        LAST_BATCH_STATS.append(stat)
         try:
             print(f"  [{idx}/{len(posts)}] Analyse en cours...", end="")
 
@@ -170,6 +181,11 @@ def process_posts_batch(posts: list, niche_name: str, dry_run: bool = False) -> 
                     niche=niche_name,
                     post_id=post.get("id", "")
                 )
+
+            if client:
+                stat["filter"] = client.calls_count["filter"] - filter_before
+                stat["cost"] = client.total_cost - cost_before
+            stat["qualified"] = bool(result)
 
             if result:
                 # Fusion des données du post avec la qualification IA

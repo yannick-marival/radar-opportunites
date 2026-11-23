@@ -7,7 +7,7 @@ Chaque post X jamais vu passe par une cascade à 3 rôles :
 ```
 📥 POST X (jamais vu, texte ≥ 15 caractères)
      ↓
-🔍 FILTER     groq:openai/gpt-oss-20b     oui / non : demande d'outil ?
+🔍 FILTER     groq:openai/gpt-oss-20b     oui / non : demande d'outil ou de prestation ?
      ↓ oui
 🤖 QUALIFIER  gemini:gemini-2.5-flash     JSON validé strictement (schéma imposé)
      ↓ is_opportunity et score ≥ 5
@@ -24,17 +24,18 @@ Modèles vérifiés auprès des API le 2026-11-23 (Groq liste `openai/gpt-oss-20
 
 ### 1. FILTER : pré-filtrage
 - **Défaut** : `groq:openai/gpt-oss-20b`
-- **Question** : l'auteur demande-t-il une recommandation d'outil ou de logiciel (alternative, outil pour une tâche, outil actuel trop cher) ? Autopromotion, annonce de produit, offre d'emploi ou recherche d'un prestataire = non.
+- **Question** : l'auteur demande-t-il une recommandation d'outil ou de logiciel, ou cherche-t-il un prestataire, un freelance, un dépannage urgent ou une création sur mesure (montage vidéo, site web, Shopify, automatisation IA) ? Autopromotion, annonce de produit, offre d'emploi salarié classique ou blague = non.
+- **Réponse vide ou autre que oui/non** : erreur (fournisseur suivant, puis post non marqué vu et retraité au passage suivant), jamais un « non ».
 - **Sortie** : `oui` / `non`
 
 ### 2. QUALIFIER : qualification
 - **Défaut** : `gemini:gemini-2.5-flash`, via le SDK `google-genai` (`genai.Client`) avec `system_instruction` et `response_schema` = modèle pydantic `Qualification`.
 - **Validation stricte** pour tous les fournisseurs (aucune conversion de type : un score `"7"` en chaîne est refusé). Une réponse invalide a droit à **un seul nouvel essai**, puis on passe au fournisseur suivant de la liste.
-- **Champs** : `is_opportunity` (bool), `score` (entier 1-10), `niche`, `monetization_type` (« Recommandation d'outil »), `estimated_value` (commission plausible), `summary` (français), `suggested_reply` (langue du post, recommande 1 à 3 outils, sans lien ni prestation), `dm_closing_script` (message privé optionnel, comparatif d'outils, sans vente de service ni demande de budget).
+- **Champs** : `is_opportunity` (bool), `score` (entier 1-10), `niche`, `monetization_type` (exactement « Recommandation d'outil » ou « Prestation »), `estimated_value` (commission plausible, ou fourchette de prix pour une prestation), `summary` (français), `suggested_reply` (langue du post, sans lien : 1 à 3 outils, ou offre d'aide crédible), `dm_closing_script` (message privé : comparatif d'outils, ou proposition d'en discuter avec délai et budget).
 
 ### 3. AUDITOR : second avis
 - **Défaut** : `groq:qwen/qwen3.8-27b` (famille différente du QUALIFIER)
-- **Déclenché** seulement si `score >= MIN_SCORE` (défaut 7)
+- **Déclenché** seulement si `score >= MIN_SCORE` (défaut 5)
 - **Sortie** : un nombre de 1 à 10. Les blocs `<think>...</think>` des modèles à raisonnement sont retirés avant lecture.
 - **Confiance** : `high` si l'écart avec le QUALIFIER est ≤ 1, sinon `low`.
 
@@ -53,7 +54,7 @@ GEMINI_API_KEY=...
 DEEPSEEK_API_KEY=...      # seulement si un rôle utilise deepseek:deepseek-chat
 
 MAX_COST_PER_RUN=1.0
-MIN_SCORE=7
+MIN_SCORE=5
 ```
 
 Chaque rôle accepte une cascade `fournisseur:modèle,fournisseur:modèle` : si le premier échoue (erreur réseau/API, ou deux réponses invalides pour le QUALIFIER), le suivant est essayé. Fournisseurs reconnus : `groq`, `gemini`, `deepseek`.

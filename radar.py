@@ -72,6 +72,25 @@ def log_apify_status():
           f" X est collecté via DuckDuckGo.")
 
 
+# Rapport par requête du passage en cours: résultats DDG, tweets retenus,
+# passés au FILTER, qualifiés, alertes envoyées, coût LLM.
+QUERY_STATS: dict = {}
+
+
+def _query_stat(keyword: str) -> dict:
+    return QUERY_STATS.setdefault(keyword, {"ddg": 0, "tweets": 0, "filter": 0,
+                                            "qualified": 0, "alerts": 0, "cost": 0.0})
+
+
+def print_query_report():
+    if not QUERY_STATS:
+        return
+    print(f"\n📊 PAR REQUÊTE (résultats DDG / tweets retenus / passés au FILTER / qualifiés / alertes / coût)")
+    for keyword, s in QUERY_STATS.items():
+        print(f"   '{keyword}': {s['ddg']} / {s['tweets']} / {s['filter']} / {s['qualified']} / "
+              f"{s['alerts']} / ${s['cost']:.6f}")
+
+
 def collect_queries(queries: list) -> list:
     """Collecte les requêtes sélectionnées sur les plateformes actives seulement.
     Sans token Apify, TikTok/Instagram sont sautés et X passe par DuckDuckGo."""
@@ -91,12 +110,18 @@ def collect_queries(queries: list) -> list:
 
             # X (Twitter)
             if config.platform_enabled("x"):
+                ddg_before = scrapers.RUN_STATS["ddg_results"]
                 try:
                     if config.USE_APIFY_X and has_apify:
                         posts_x = scrapers.scrape_x_apify(keyword)
                     else:
                         posts_x = scrapers.scrape_x_duckduckgo(keyword)
+                    for post in posts_x:
+                        post["query"] = keyword  # requête d'origine (rapport par requête)
                     raw_posts.extend(posts_x)
+                    stat = _query_stat(keyword)
+                    stat["ddg"] += scrapers.RUN_STATS["ddg_results"] - ddg_before
+                    stat["tweets"] += len(posts_x)
                 except Exception as e:
                     print(f"    ⚠️ X échec: {str(e)[:80]}")
 
@@ -291,6 +316,7 @@ def _run_radar(dry_run: bool):
     total_collected = 0
     total_qualified = 0
     total_new = 0
+    QUERY_STATS.clear()
     total_notified = 0
 
     # ROTATION DES REQUÊTES (économise les crédits)
@@ -362,6 +388,11 @@ def _run_radar(dry_run: bool):
                 dry_run=dry_run
             )
             total_qualified += len(qualified_opportunities)
+            for post_stat in ai_qualifier.LAST_BATCH_STATS:
+                stat = _query_stat(post_stat["query"])
+                stat["filter"] += post_stat["filter"]
+                stat["cost"] += post_stat["cost"]
+                stat["qualified"] += int(post_stat["qualified"])
 
             if not qualified_opportunities:
                 print(f"  ℹ️ Aucune opportunité qualifiée pour cette niche")
@@ -418,6 +449,8 @@ def _run_radar(dry_run: bool):
                     # Telegram a acceptées sont marquées envoyées. Les autres
                     # seront renvoyées aux passages suivants (retry_failed_alerts).
                     sent_ids = {opp["db_id"] for opp in sent}
+                    for opp in sent:
+                        _query_stat(opp.get("query", "?"))["alerts"] += 1
                     for opp in to_notify:
                         database.record_alert_attempt(opp["db_id"], sent=opp["db_id"] in sent_ids)
                 else:
@@ -445,6 +478,9 @@ def _run_radar(dry_run: bool):
     print(f"🆕 Nouvelles opportunités: {total_new}")
     print(f"📢 Notifications envoyées: {total_notified}")
     print(f"🔁 Alertes renvoyées avec succès: {total_resent}")
+    print_query_report()
+    if not dry_run:
+        print(f"💰 Coût LLM total du passage: ${ai_qualifier._get_llm_client().total_cost:.6f}")
 
     # Statistiques de la base de données
     stats = database.get_stats()
