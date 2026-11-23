@@ -1,10 +1,11 @@
 name: 🎯 Radar d'Opportunités Auto
 
 on:
-  schedule:
-    # Exécution toutes les 6 heures (4 passages/jour optimisés pour quotas gratuits)
-    - cron: '0 */6 * * *'
-  workflow_dispatch:  # Permet l'exécution manuelle
+  # Déclenchement manuel uniquement. Le cron '0 */6 * * *' est retiré tant
+  # que le workflow n'est pas corrigé (base publiée en clair en artefact,
+  # commit sur la branche courante au lieu d'une branche data, action tierce
+  # non épinglée). À réactiver seulement après ces corrections.
+  workflow_dispatch:
 
 # Empêche les exécutions parallèles sur la même base de données
 concurrency:
