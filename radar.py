@@ -243,11 +243,11 @@ def _run_radar(dry_run: bool):
                 if to_notify and dry_run:
                     print(f"  🧪 Dry-run: {len(to_notify)} alerte(s) Telegram simulée(s), rien envoyé")
                 elif to_notify:
-                    sent_count = notifier.notify_new_opportunities(to_notify)
-                    total_notified += sent_count
+                    sent = notifier.notify_new_opportunities(to_notify)
+                    total_notified += len(sent)
 
-                    # Marquer comme notifiées
-                    for opp in to_notify:
+                    # Marquer comme notifiées SEULEMENT celles que Telegram a acceptées
+                    for opp in sent:
                         database.mark_as_notified(opp["db_id"])
                 else:
                     print(f"  ℹ️ Aucune opportunité ne dépasse le score minimum ({config.MIN_SCORE}/10)")

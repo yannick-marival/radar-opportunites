@@ -12,6 +12,13 @@ def _escape_html(text: str) -> str:
     return html.escape(str(text))
 
 
+def _redact(text: str) -> str:
+    """Retire le token du bot des messages d'erreur (l'URL de l'API le contient)."""
+    if config.TELEGRAM_BOT_TOKEN:
+        text = text.replace(config.TELEGRAM_BOT_TOKEN, "***")
+    return text
+
+
 def _truncate_text(text: str, max_length: int = 4096) -> str:
     """Tronque le texte APRÈS échappement pour respecter la limite Telegram sans couper les balises."""
     if len(text) <= max_length:
@@ -65,7 +72,7 @@ def send_telegram_notification(opportunity: Dict[str, Any]) -> bool:
 <b>Résumé:</b>
 {summary_esc}
 
-<b>🔗 Lien:</b> <a href="{opportunity.get('url', '')}">Ouvrir le post</a>
+<b>🔗 Lien:</b> <a href="{_escape_html(opportunity.get('url', ''))}">Ouvrir le post</a>
 
 <b>📝 Réponse suggérée (copier-coller):</b>
 <code>{reply_esc}</code>
@@ -87,20 +94,29 @@ def send_telegram_notification(opportunity: Dict[str, Any]) -> bool:
         }
 
         response = requests.post(url, json=payload, timeout=10)
-        response.raise_for_status()
+
+        # Envoyée seulement si Telegram répond HTTP 200 ET {"ok": true}
+        try:
+            body = response.json()
+        except ValueError:
+            body = {}
+        if response.status_code != 200 or body.get("ok") is not True:
+            description = str(body.get("description", ""))[:100]
+            print(f"  ⚠️ Telegram a refusé l'alerte (HTTP {response.status_code}) {description}")
+            return False
 
         print(f"  ✅ Notification Telegram envoyée (Score: {opportunity['score']}/10)")
         return True
 
     except requests.exceptions.RequestException as e:
-        print(f"  ⚠️ Erreur envoi Telegram: {str(e)[:100]}")
+        print(f"  ⚠️ Erreur envoi Telegram: {_redact(str(e))[:100]}")
         return False
     except Exception as e:
-        print(f"  ⚠️ Erreur inattendue lors de la notification: {str(e)[:100]}")
+        print(f"  ⚠️ Erreur inattendue lors de la notification: {_redact(str(e))[:100]}")
         return False
 
 
-def notify_new_opportunities(opportunities: list) -> int:
+def notify_new_opportunities(opportunities: list) -> list:
     """
     Envoie des notifications pour toutes les opportunités non notifiées.
 
@@ -108,24 +124,25 @@ def notify_new_opportunities(opportunities: list) -> int:
         opportunities: Liste des opportunités à notifier
 
     Returns:
-        Nombre de notifications envoyées avec succès
+        Les opportunités que Telegram a acceptées (réponse OK). Seules
+        celles-ci doivent être marquées comme notifiées.
     """
     if not opportunities:
         print("  ℹ️ Aucune nouvelle opportunité à notifier")
-        return 0
+        return []
 
     print(f"\n📢 Envoi de {len(opportunities)} notifications Telegram...")
 
-    sent_count = 0
+    sent = []
     for opp in opportunities:
         if send_telegram_notification(opp):
-            sent_count += 1
+            sent.append(opp)
             # Petit délai entre chaque notification pour éviter le rate limiting
             import time
             time.sleep(1)
 
-    print(f"  📊 {sent_count}/{len(opportunities)} notifications envoyées")
-    return sent_count
+    print(f"  📊 {len(sent)}/{len(opportunities)} notifications envoyées")
+    return sent
 
 
 if __name__ == "__main__":
