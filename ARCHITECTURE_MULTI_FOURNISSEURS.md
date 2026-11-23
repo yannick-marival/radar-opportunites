@@ -78,6 +78,7 @@ Chaque appel est compté avec les tokens réels renvoyés par l'API et les prix 
 | Modèle | Entrée | Sortie |
 |---|---|---|
 | `groq:openai/gpt-oss-20b` | 0,075 | 0,30 |
+| `groq:openai/gpt-oss-120b` (QUALIFIER de repli tant que Gemini est en 402) | 0,15 | 0,60 |
 | `groq:qwen/qwen3.8-27b` (preview chez Groq) | 0,80 | 4,00 |
 | `gemini:gemini-2.5-flash` (compté même sur l'offre gratuite) | 0,30 | 2,50 |
 

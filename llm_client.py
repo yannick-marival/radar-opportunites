@@ -32,6 +32,7 @@ DEFAULT_PROVIDERS = {
 # il ne doit jamais être compté à 0.
 MODEL_PRICES_PER_M = {
     ("groq", "openai/gpt-oss-20b"): (0.075, 0.30),
+    ("groq", "openai/gpt-oss-120b"): (0.15, 0.60),
     ("groq", "qwen/qwen3.8-27b"): (0.80, 4.00),
     ("gemini", "gemini-2.5-flash"): (0.30, 2.50),
 }

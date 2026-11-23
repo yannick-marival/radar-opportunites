@@ -91,3 +91,28 @@ def test_radar_refuses_to_start_with_unpriced_model(monkeypatch, capsys):
     assert exc.value.code == 1
     assert collected == []
     assert "Démarrage refusé" in capsys.readouterr().out
+
+
+def test_gpt_oss_120b_as_qualifier_is_priced_and_strictly_validated(monkeypatch):
+    """QUALIFIER=groq:openai/gpt-oss-120b (Gemini en 402): prix 0.15/0.60, JSON
+    validé strictement par Qualification, demandé en mode json_object."""
+    import json as _json
+    from tests.test_llm_client import VALID
+    monkeypatch.setenv("QUALIFIER_PROVIDERS", "groq:openai/gpt-oss-120b")
+    seen = []
+
+    def fake_post(url, headers, json, timeout):
+        seen.append(json)
+        body = {"choices": [{"message": {"content": _json.dumps(VALID)}}],
+                "usage": {"prompt_tokens": M, "completion_tokens": M, "total_tokens": 2 * M}}
+        return SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: body)
+
+    monkeypatch.setattr(llm_client.requests, "post", fake_post)
+    c = LLMClient()
+    q = c.providers["qualifier"][0]
+    assert (q.name, q.model, q.input_price_per_m, q.output_price_per_m) == \
+        ("groq", "openai/gpt-oss-120b", 0.15, 0.60)
+    assert c.qualify("alternative to Zapier?", "X", "n") == VALID
+    assert seen[0]["model"] == "openai/gpt-oss-120b"
+    assert seen[0]["response_format"] == {"type": "json_object"}
+    assert c.total_cost == pytest.approx(0.15 + 0.60)
