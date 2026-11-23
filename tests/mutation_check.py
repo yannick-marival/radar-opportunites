@@ -155,6 +155,37 @@ MUTATIONS = [
     ("affichage brut du revenu", "dashboard.py",
      'value="{{ opp.revenue|money }}"', 'value="{{ opp.revenue }}"', "tests/test_dashboard.py"),
 
+    # ddgs: backends web, un nouvel essai
+    ("backend auto (Wikipédia)", "scrapers.py",
+     "backend=config.DDG_BACKENDS,", 'backend="auto",', "tests/test_ddg_backends.py"),
+    ("pas de nouvel essai ddgs", "scrapers.py",
+     "    for attempt in (1, 2):\n        handler = _EngineErrors()",
+     "    for attempt in (1,):\n        handler = _EngineErrors()", "tests/test_ddg_backends.py"),
+    ("« No results » réessayé", "scrapers.py",
+     "if str(error) == _NO_RESULTS and not handler.errors:", "if False:", "tests/test_ddg_backends.py"),
+    ("moteur en échec non affiché", "scrapers.py",
+     'print(f"    ⚠️ ddgs, moteur en échec (ignoré): {message}")', "pass", "tests/test_ddg_backends.py"),
+    ("index de rotation brut", "radar.py",
+     'rotation_index = int(database.get_state("rotation_index", "0")) % total_queries',
+     'rotation_index = int(database.get_state("rotation_index", "0"))', "tests/test_ddg_backends.py"),
+
+    # Mode --explain
+    ("--explain autorisé en CI", "radar.py",
+     'if os.getenv("GITHUB_ACTIONS") == "true" or os.getenv("CI"):', "if False:", "tests/test_explain.py"),
+    ("pseudos affichés", "radar.py",
+     'text = _HANDLE_RE.sub("@…", text)', "text = text", "tests/test_explain.py"),
+    ("liens affichés", "radar.py",
+     'text = _LINK_RE.sub("[lien]", text or "")', 'text = text or ""', "tests/test_explain.py"),
+    ("verdict sur un autre texte", "radar.py",
+     "verdict = client.filter(text)", "verdict = client.filter(excerpt)", "tests/test_explain.py"),
+    ("extrait de 100 caractères", "radar.py",
+     'excerpt = sanitize_for_display(post.get("text", ""))[:200]',
+     'excerpt = sanitize_for_display(post.get("text", ""))[:100]', "tests/test_explain.py"),
+    ("justification absente", "radar.py",
+     "reason = client.explain_filter(text, verdict)", "reason = None", "tests/test_explain.py"),
+    ("doublons non retirés", "radar.py",
+     'if post["id"] not in seen_ids:', "if True:", "tests/test_explain.py"),
+
     # Logs du passage
     ("résultats DDG non comptés", "scrapers.py",
      'RUN_STATS["ddg_results"] += len(search_results)', 'RUN_STATS["ddg_results"] += 0',

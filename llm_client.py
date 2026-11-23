@@ -80,6 +80,27 @@ def gemini_usage_tokens(usage: Any, prompt: str, content: str):
     return prompt_tokens, output
 
 
+FILTER_SYSTEM = ("Tu détectes les demandes de recommandation d'outil ou de logiciel. Autopromotion, "
+                 "annonce de produit, offre d'emploi ou recherche d'un prestataire = 'non'. "
+                 "Réponds uniquement par 'oui' ou 'non'.")
+FILTER_QUESTION = ("L'auteur de ce post demande-t-il une recommandation d'outil ou de logiciel "
+                   "(alternative à un outil, outil pour une tâche, outil actuel trop cher) ?")
+
+
+def filter_messages(post_text: str) -> List[Dict[str, str]]:
+    """Messages exacts du FILTER (partagés avec le mode --explain)."""
+    prompt = f"""{FILTER_QUESTION}
+
+POST:
+{post_text}
+
+Réponds UNIQUEMENT par 'oui' ou 'non'."""
+    return [
+        {"role": "system", "content": FILTER_SYSTEM},
+        {"role": "user", "content": prompt},
+    ]
+
+
 class Qualification(BaseModel):
     """Schéma de la réponse QUALIFIER. Sert de response_schema Gemini et de
     validation stricte pour tous les fournisseurs (pas de conversion de type:
@@ -368,17 +389,7 @@ class LLMClient:
 
         self.calls_count["filter"] += 1
 
-        prompt = f"""L'auteur de ce post demande-t-il une recommandation d'outil ou de logiciel (alternative à un outil, outil pour une tâche, outil actuel trop cher) ?
-
-POST:
-{post_text}
-
-Réponds UNIQUEMENT par 'oui' ou 'non'."""
-
-        messages = [
-            {"role": "system", "content": "Tu détectes les demandes de recommandation d'outil ou de logiciel. Autopromotion, annonce de produit, offre d'emploi ou recherche d'un prestataire = 'non'. Réponds uniquement par 'oui' ou 'non'."},
-            {"role": "user", "content": prompt}
-        ]
+        messages = filter_messages(post_text)
 
         for provider in providers:
             response = self._call_openai_compatible(provider, messages)
@@ -391,6 +402,28 @@ Réponds UNIQUEMENT par 'oui' ou 'non'."""
 
         # Tous les providers ont échoué, FAIL CLOSED
         print(f"  ❌ Filter échec sur tous les providers, post rejeté")
+        return None
+
+    def explain_filter(self, post_text: str, verdict: bool) -> Optional[str]:
+        """Mode --explain: justification d'une ligne du verdict déjà rendu par
+        filter() (appel séparé, même modèle; le verdict n'est pas recalculé)."""
+        if self.total_cost >= self.max_cost_per_run:
+            return None
+        verdict_word = "oui" if verdict else "non"
+        messages = [
+            {"role": "system", "content": "Tu expliques brièvement la décision d'un filtre. Une seule ligne, 25 mots maximum, en français, sans citer de pseudo ni de lien."},
+            {"role": "user", "content": f"""Question posée au filtre: {FILTER_QUESTION}
+Consigne du filtre: {FILTER_SYSTEM}
+
+POST:
+{post_text}
+
+Le filtre a répondu « {verdict_word} ». Justifie ce verdict en une ligne."""},
+        ]
+        for provider in self.providers.get("filter", []):
+            response = self._call_openai_compatible(provider, messages)
+            if response and response.content:
+                return " ".join(response.content.split())
         return None
 
     def qualify(self, post_text: str, platform: str, niche: str) -> Optional[Dict[str, Any]]:

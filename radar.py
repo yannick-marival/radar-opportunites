@@ -4,6 +4,7 @@ Coordonne la collecte, qualification, stockage et notification.
 """
 import argparse
 import os
+import re
 import sys
 import tempfile
 from datetime import datetime
@@ -139,6 +140,95 @@ def retry_failed_alerts() -> int:
             print(f"  ⚠️ Alerte #{opp['id']}: renvoi {retry_number}/{max_retries} en échec, "
                   f"nouvel essai au prochain passage")
     return resent
+
+
+# --- Mode diagnostic --explain ------------------------------------------------
+_LINK_RE = re.compile(
+    r"https?://\S+|www\.\S+|\b[\w.-]+\.(?:com|net|org|io|ai|co|app|me|ly|fr|ch|so|dev)(?:/\S*)?",
+    re.IGNORECASE,
+)
+_HANDLE_RE = re.compile(r"@\w{1,30}")
+
+
+def sanitize_for_display(text: str) -> str:
+    """Retire liens et pseudos (@...) d'un texte affiché par --explain."""
+    text = _LINK_RE.sub("[lien]", text or "")
+    text = _HANDLE_RE.sub("@…", text)
+    return " ".join(text.split())
+
+
+def run_explain():
+    """Vraie collecte + vrai FILTER, puis pour chaque post: âge, 200 premiers
+    caractères et verdict avec une justification d'une ligne.
+    N'écrit rien (ni leads.db, ni seen_posts, ni rotation), n'envoie rien sur
+    Telegram, n'affiche ni pseudo ni lien. Diagnostic local uniquement."""
+    if os.getenv("GITHUB_ACTIONS") == "true" or os.getenv("CI"):
+        print("❌ --explain est un diagnostic local: interdit en CI / GitHub Actions")
+        raise SystemExit(2)
+
+    real_db_path = config.DB_PATH
+    # Rien n'utilise la base ici; base temporaire en garde-fou supplémentaire
+    with tempfile.TemporaryDirectory(prefix="radar-explain-") as tmpdir:
+        config.DB_PATH = os.path.join(tmpdir, "explain_unused.db")
+        try:
+            return _run_explain()
+        finally:
+            database.close_connection()
+            config.DB_PATH = real_db_path
+
+
+def _run_explain():
+    print_header()
+    print("🔬 MODE --explain: vraie collecte et vrai FILTER. Rien n'est écrit "
+          "(leads.db, seen_posts, rotation) ni envoyé sur Telegram.\n")
+    try:
+        client = ai_qualifier.init_llm_client()
+    except llm_client.UnpricedModelError as e:
+        print(f"❌ Démarrage refusé: {e}")
+        raise SystemExit(1)
+    log_apify_status()
+
+    queries = build_query_list()
+    print(f"🔎 {len(queries)} requêtes (toutes, sans rotation)")
+    scrapers.reset_run_stats()
+    collected = collect_queries(queries)
+
+    posts, seen_ids = [], set()
+    for post in collected:
+        if post["id"] not in seen_ids:
+            seen_ids.add(post["id"])
+            posts.append(post)
+    print(f"\n📋 {len(posts)} post(s) distinct(s) sur {len(collected)} collecté(s)\n")
+
+    counts = {"oui": 0, "non": 0, "erreur": 0, "ignoré": 0}
+    for idx, post in enumerate(posts, 1):
+        age = scrapers.format_age(scrapers.tweet_datetime(post["id"]))
+        excerpt = sanitize_for_display(post.get("text", ""))[:200]
+        text = post.get("text") or ""
+        if len(text.strip()) < 15:
+            verdict_line, counts["ignoré"] = "⏭️ ignoré (texte trop court)", counts["ignoré"] + 1
+        else:
+            verdict = client.filter(text)
+            if verdict is None:
+                counts["erreur"] += 1
+                verdict_line = "⚠️ erreur FILTER (le vrai run réessaierait au passage suivant)"
+            else:
+                counts["oui" if verdict else "non"] += 1
+                reason = client.explain_filter(text, verdict)
+                reason = sanitize_for_display(reason) if reason else "(justification indisponible)"
+                verdict_line = f"{'✅ oui' if verdict else '❌ non'} — {reason}"
+        print(f"[{idx}/{len(posts)}] {age}")
+        print(f"   « {excerpt} »")
+        print(f"   FILTER: {verdict_line}\n")
+
+    print("=" * 60)
+    print(f"🦆 Résultats DuckDuckGo: {scrapers.RUN_STATS['ddg_results']} "
+          f"(sur {scrapers.RUN_STATS['ddg_queries']} requête(s))")
+    print(f"🔍 FILTER: {counts['oui']} oui, {counts['non']} non, {counts['erreur']} erreur(s), "
+          f"{counts['ignoré']} ignoré(s)")
+    print(f"💰 Coût LLM: ${client.total_cost:.6f} (justifications comprises)")
+    print("ℹ️ Justification demandée après coup au modèle du FILTER, le verdict est celui du vrai FILTER.")
+    return counts
 
 
 def run_radar(dry_run: bool = False):
@@ -381,10 +471,22 @@ def main():
         help="Mode test avec données de démonstration (sans API)"
     )
 
+    parser.add_argument(
+        "--explain",
+        action="store_true",
+        help="Diagnostic local: vraie collecte + vrai FILTER, verdict justifié par post, "
+             "rien n'est écrit ni envoyé (jamais en CI)"
+    )
+
     args = parser.parse_args()
+    if args.explain and args.dry_run:
+        parser.error("--explain et --dry-run ne se combinent pas")
 
     try:
-        run_radar(dry_run=args.dry_run)
+        if args.explain:
+            run_explain()
+        else:
+            run_radar(dry_run=args.dry_run)
     except KeyboardInterrupt:
         print("\n\n⚠️ Radar interrompu par l'utilisateur")
         sys.exit(0)

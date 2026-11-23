@@ -36,6 +36,7 @@ cp .env.example .env
 
 **Optionnel :**
 - `FILTER_PROVIDERS`, `QUALIFIER_PROVIDERS`, `AUDITOR_PROVIDERS` : vides = modèles par défaut ci-dessus
+- `DDG_BACKENDS` : moteurs interrogés par ddgs (défaut sans Wikipédia : `duckduckgo,bing,brave,google,mojeek,yahoo,yandex`)
 - `APIFY_TOKEN` (ou `APIFY_API_TOKEN`) : sans token, les sources Apify sont sautées et c'est écrit dans les logs
 - `ENABLED_PLATFORMS=x` : plateformes actives (`x`, `tiktok`, `instagram`)
 - `MIN_SCORE=7` : score minimum pour une alerte Telegram (et pour l'AUDITOR)
@@ -63,6 +64,14 @@ python radar.py
 4. Alertes Telegram (et renvoi des alertes en échec des passages précédents)
 
 Le rapport final indique le nombre de résultats DuckDuckGo et l'âge du tweet le plus récent.
+
+### Diagnostic du FILTER (local uniquement)
+
+```bash
+python radar.py --explain
+```
+
+Vraie collecte (toutes les requêtes, sans rotation) et vrai FILTER, puis pour chaque post : âge, 200 premiers caractères et verdict avec une justification d'une ligne demandée au modèle. Rien n'est écrit (ni `leads.db`, ni `seen_posts`, ni rotation), rien n'est envoyé sur Telegram, ni pseudo ni lien n'est affiché. Refusé en CI / GitHub Actions.
 
 ### 5. Tableau de bord
 
