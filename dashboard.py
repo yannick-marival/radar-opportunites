@@ -2,12 +2,50 @@
 Dashboard CRM web local avec Flask.
 Interface moderne en mode sombre avec Tailwind CSS.
 """
+import math
+from urllib.parse import urlsplit
+
 from flask import Flask, render_template_string, request, jsonify
 import database
 
 app = Flask(__name__)
-# Activer autoescape pour sécurité (empêche injection XSS)
+# Autoescape: les valeurs ne sont insérées que dans du texte ou des attributs
+# HTML entre guillemets doubles, jamais dans du JavaScript (voir data-*).
 app.jinja_env.autoescape = True
+
+
+def safe_url(url) -> str:
+    """Seulement http(s) avec un hôte; sinon '#' (bloque javascript:, data:...)."""
+    try:
+        parts = urlsplit(str(url or "").strip())
+    except ValueError:
+        return "#"
+    if parts.scheme.lower() in ("http", "https") and parts.netloc:
+        return parts.geturl()
+    return "#"
+
+
+def parse_revenue(value):
+    """Revenu valide: nombre fini >= 0 (refuse nan, inf, booléens, texte)."""
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = float(value)
+    except (ValueError, TypeError):
+        return None
+    if not math.isfinite(number) or number < 0:
+        return None
+    return number
+
+
+def money(value) -> str:
+    """Affichage d'un montant: 0.00 pour NULL ou valeur non finie."""
+    number = parse_revenue(value)
+    return f"{number:.2f}" if number is not None else "0.00"
+
+
+app.jinja_env.filters["safe_url"] = safe_url
+app.jinja_env.filters["money"] = money
 
 # Liste blanche des statuts autorisés (validation)
 ALLOWED_STATUSES = ['Nouveau', 'Contacté', 'En discussion', 'Gagné', 'Perdu']
@@ -82,7 +120,7 @@ HTML_TEMPLATE = """
             </div>
             <div class="bg-dark-card rounded-lg p-6 border border-dark-border">
                 <div class="text-gray-400 text-sm">Revenu Total</div>
-                <div class="text-3xl font-bold mt-2 text-green-500">{{ stats.total_revenue }} CHF</div>
+                <div class="text-3xl font-bold mt-2 text-green-500">{{ stats.total_revenue|money }} CHF</div>
             </div>
         </div>
 
@@ -150,23 +188,23 @@ HTML_TEMPLATE = """
                 </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
-                    <button onclick="window.open('{{ opp.url }}', '_blank')"
-                            class="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded font-medium">
+                    <a href="{{ opp.url|safe_url }}" target="_blank" rel="noopener noreferrer"
+                       class="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded font-medium text-center">
                         1. 🔗 Ouvrir le post
-                    </button>
-                    <button onclick="copyToClipboard('{{ opp.id }}', 'reply', `{{ opp.suggested_reply|replace('`', '\\`')|replace('\n', '\\n') }}`)"
-                            class="bg-green-600 hover:bg-green-700 px-4 py-2 rounded font-medium">
+                    </a>
+                    <button type="button" class="js-copy bg-green-600 hover:bg-green-700 px-4 py-2 rounded font-medium"
+                            data-kind="reply" data-text="{{ opp.suggested_reply }}">
                         2. 📝 Copier Réponse
                     </button>
-                    <button onclick="copyToClipboard('{{ opp.id }}', 'dm', `{{ opp.dm_closing_script|replace('`', '\\`')|replace('\n', '\\n') }}`)"
-                            class="bg-purple-600 hover:bg-purple-700 px-4 py-2 rounded font-medium">
+                    <button type="button" class="js-copy bg-purple-600 hover:bg-purple-700 px-4 py-2 rounded font-medium"
+                            data-kind="dm" data-text="{{ opp.dm_closing_script }}">
                         3. 💬 Copier Script DM
                     </button>
                 </div>
 
                 <div class="flex gap-4 items-center">
-                    <select onchange="updateStatus({{ opp.id }}, this.value)"
-                            class="bg-dark-bg border border-dark-border rounded px-4 py-2 text-gray-100">
+                    <select class="js-status bg-dark-bg border border-dark-border rounded px-4 py-2 text-gray-100"
+                            data-id="{{ opp.id }}">
                         <option value="Nouveau" {% if opp.status == 'Nouveau' %}selected{% endif %}>🆕 Nouveau</option>
                         <option value="Contacté" {% if opp.status == 'Contacté' %}selected{% endif %}>📧 Contacté</option>
                         <option value="En discussion" {% if opp.status == 'En discussion' %}selected{% endif %}>💬 En discussion</option>
@@ -176,10 +214,10 @@ HTML_TEMPLATE = """
 
                     <div class="flex items-center gap-2">
                         <label class="text-gray-400 text-sm">Revenu:</label>
-                        <input type="number"
-                               value="{{ opp.revenue }}"
-                               onchange="updateRevenue({{ opp.id }}, this.value)"
-                               class="bg-dark-bg border border-dark-border rounded px-3 py-2 w-32 text-gray-100"
+                        <input type="number" min="0" step="0.01"
+                               value="{{ opp.revenue|money }}"
+                               data-id="{{ opp.id }}"
+                               class="js-revenue bg-dark-bg border border-dark-border rounded px-3 py-2 w-32 text-gray-100"
                                placeholder="0.00">
                         <span class="text-gray-400 text-sm">CHF</span>
                     </div>
@@ -197,7 +235,20 @@ HTML_TEMPLATE = """
     </main>
 
     <script>
-        function copyToClipboard(oppId, type, text) {
+        // Aucune donnée n'est insérée dans le JavaScript: elle est lue dans
+        // les attributs data-* (échappés par Jinja) via dataset.
+        document.addEventListener('click', (event) => {
+            const button = event.target.closest('.js-copy');
+            if (button) copyToClipboard(button.dataset.kind, button.dataset.text);
+        });
+        document.querySelectorAll('.js-status').forEach((el) => {
+            el.addEventListener('change', () => updateStatus(el.dataset.id, el.value));
+        });
+        document.querySelectorAll('.js-revenue').forEach((el) => {
+            el.addEventListener('change', () => updateRevenue(el.dataset.id, el.value));
+        });
+
+        function copyToClipboard(type, text) {
             navigator.clipboard.writeText(text).then(() => {
                 showToast(`${type === 'reply' ? 'Réponse' : 'Script DM'} copié !`, 'success');
             }).catch(err => {
@@ -234,11 +285,13 @@ HTML_TEMPLATE = """
                 const response = await fetch(`/api/opportunity/${oppId}/revenue`, {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({revenue: parseFloat(revenue) || 0})
+                    body: JSON.stringify({revenue: revenue})
                 });
                 if (response.ok) {
                     showToast('Revenu mis à jour', 'success');
                     setTimeout(() => location.reload(), 1000);
+                } else {
+                    showToast('Revenu invalide (nombre positif attendu)', 'error');
                 }
             } catch (err) {
                 showToast('Erreur de mise à jour', 'error');
@@ -280,8 +333,8 @@ def index():
 @app.route('/api/opportunity/<int:opp_id>/status', methods=['POST'])
 def update_status(opp_id):
     """API pour mettre à jour le statut d'une opportunité."""
-    data = request.get_json()
-    new_status = data.get('status')
+    data = request.get_json(silent=True)
+    new_status = data.get('status') if isinstance(data, dict) else None
 
     # Validation: statut obligatoire et dans la liste blanche
     if not new_status:
@@ -300,16 +353,13 @@ def update_status(opp_id):
 @app.route('/api/opportunity/<int:opp_id>/revenue', methods=['POST'])
 def update_revenue(opp_id):
     """API pour mettre à jour le revenu d'une opportunité."""
-    data = request.get_json()
-    revenue = data.get('revenue', 0)
+    data = request.get_json(silent=True)
+    revenue = data.get('revenue') if isinstance(data, dict) else None
 
-    # Validation: revenue doit être un nombre >= 0
-    try:
-        revenue_float = float(revenue)
-        if revenue_float < 0:
-            return jsonify({'error': 'Le revenu doit être positif ou nul'}), 400
-    except (ValueError, TypeError):
-        return jsonify({'error': 'Revenu invalide (doit être un nombre)'}), 400
+    # Validation: nombre fini >= 0 (float('nan') et float('inf') passaient)
+    revenue_float = parse_revenue(revenue)
+    if revenue_float is None:
+        return jsonify({'error': 'Revenu invalide (nombre fini, positif ou nul)'}), 400
 
     try:
         database.update_opportunity_revenue(opp_id, revenue_float)

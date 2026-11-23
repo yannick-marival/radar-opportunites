@@ -1,6 +1,7 @@
 """
 Gestion de la base de données SQLite thread-safe avec WAL mode.
 """
+import math
 import sqlite3
 import threading
 from datetime import datetime
@@ -255,7 +256,10 @@ def update_opportunity_status(opportunity_id: int, status: str):
 
 
 def update_opportunity_revenue(opportunity_id: int, revenue: float):
-    """Met à jour le revenu généré par une opportunité."""
+    """Met à jour le revenu généré par une opportunité (nombre fini >= 0)."""
+    if isinstance(revenue, bool) or not isinstance(revenue, (int, float)) \
+            or not math.isfinite(revenue) or revenue < 0:
+        raise ValueError(f"Revenu invalide: {revenue!r}")
     with get_db() as conn:
         conn.execute(
             "UPDATE opportunities SET revenue = ? WHERE id = ?",
@@ -274,7 +278,8 @@ def get_stats() -> Dict[str, Any]:
                 COUNT(CASE WHEN status IN ('Contacté', 'En discussion') THEN 1 END) as en_cours,
                 COUNT(CASE WHEN status = 'Gagné' THEN 1 END) as gagnes,
                 COUNT(CASE WHEN status = 'Perdu' THEN 1 END) as perdus,
-                COALESCE(SUM(revenue), 0) as total_revenue
+                COALESCE(SUM(CASE WHEN revenue >= 0 AND revenue < 1e300
+                                  THEN revenue END), 0) as total_revenue
             FROM opportunities
         """)
         row = cursor.fetchone()
