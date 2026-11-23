@@ -360,55 +360,39 @@ def collect_all_platforms(niche_name: str, niche_config: dict, dry_run: bool = F
 
 
 def _generate_demo_data(niche_name: str) -> List[Dict[str, Any]]:
-    """Génère des données de démonstration réalistes pour le mode --dry-run."""
+    """Génère des données de démonstration pour le mode --dry-run (aucun appel réseau)."""
     demo_posts = [
         {
-            "id": "demo_tiktok_1",
-            "platform": "TikTok",
-            "text": "Anyone know a good video editor for TikTok content? Need someone ASAP for my brand, budget is around $500/month for 15 videos. DM me!",
-            "author": "startup_founder",
-            "url": "https://tiktok.com/@demo/video/123",
-            "created_at": "2024-01-15",
-            "comments": 12
-        },
-        {
-            "id": "demo_instagram_1",
-            "platform": "Instagram",
-            "text": "URGENT: My Shopify store checkout is broken and I'm losing sales. Need a developer who can fix this TODAY. Will pay premium for fast work. #shopifyhelp",
-            "author": "ecommerce_store",
-            "url": "https://instagram.com/p/demo123",
-            "created_at": "2024-01-15",
-            "comments": 8
-        },
-        {
-            "id": "demo_x_1",
-            "platform": "X",
-            "text": "Looking for someone who can automate my lead generation workflow with Make.com or n8n. I have the process mapped out, just need technical help. Budget: $1000-1500",
-            "author": "saas_founder",
-            "url": "https://x.com/demo/status/123",
-            "created_at": "2024-01-15",
-            "comments": 5
-        },
-        {
-            "id": "demo_x_2",
+            "id": "x:1000000000000000001",
             "platform": "X",
             "text": "What's the best alternative to Notion AI? Need something for my team that's not so expensive. Any recommendations?",
-            "author": "product_manager",
-            "url": "https://x.com/demo/status/124",
-            "created_at": "2024-01-15",
+            "author": "demo_user_1",
+            "url": "https://x.com/demo/status/1000000000000000001",
+            "created_at": "",
             "comments": 15
+        },
+        {
+            "id": "x:1000000000000000002",
+            "platform": "X",
+            "text": "Quel logiciel pour faire mes factures en freelance ? Mon outil actuel est devenu trop cher.",
+            "author": "demo_user_2",
+            "url": "https://x.com/demo/status/1000000000000000002",
+            "created_at": "",
+            "comments": 4
+        },
+        {
+            "id": "x:1000000000000000003",
+            "platform": "X",
+            "text": "Looking for a tool to schedule posts on X and LinkedIn, Buffer is too expensive for a solo founder.",
+            "author": "demo_user_3",
+            "url": "https://x.com/demo/status/1000000000000000003",
+            "created_at": "",
+            "comments": 7
         }
     ]
 
-    # Filtre selon la niche
-    relevant_keywords = ["video", "shopify", "automate", "alternative", "landing"]
-    filtered = [
-        p for p in demo_posts
-        if any(kw in p["text"].lower() for kw in relevant_keywords)
-    ]
-
-    print(f"  🧪 Généré {len(filtered)} posts de démonstration")
-    return filtered[:3]  # Limite à 3 pour le test
+    print(f"  🧪 Généré {len(demo_posts)} posts de démonstration")
+    return demo_posts
 
 
 if __name__ == "__main__":

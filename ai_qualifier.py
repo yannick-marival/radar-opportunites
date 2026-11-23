@@ -116,9 +116,26 @@ def qualify_post(post_text: str, platform: str, niche: str, post_id: str = "") -
     return result
 
 
-def process_posts_batch(posts: list, niche_name: str) -> list:
+def demo_qualification(post_text: str, niche: str) -> Dict[str, Any]:
+    """Qualification factice pour --dry-run: aucun appel à un fournisseur LLM."""
+    return {
+        "is_opportunity": True,
+        "score": 8,
+        "niche": niche,
+        "monetization_type": "Recommandation d'outil",
+        "estimated_value": "[dry-run] Non estimable",
+        "summary": f"[dry-run] {post_text[:80]}",
+        "suggested_reply": "[dry-run] Réponse simulée, aucun LLM appelé.",
+        "dm_closing_script": "[dry-run] Message simulé.",
+        "audit_score": None,
+        "confidence": "unknown",
+    }
+
+
+def process_posts_batch(posts: list, niche_name: str, dry_run: bool = False) -> list:
     """
     Traite un lot de posts et retourne uniquement les opportunités qualifiées.
+    En dry_run, la qualification est simulée sans aucun appel d'API.
     """
     opportunities = []
 
@@ -128,12 +145,15 @@ def process_posts_batch(posts: list, niche_name: str) -> list:
         try:
             print(f"  [{idx}/{len(posts)}] Analyse en cours...", end="")
 
-            result = qualify_post(
-                post_text=post["text"],
-                platform=post["platform"],
-                niche=niche_name,
-                post_id=post.get("id", "")
-            )
+            if dry_run:
+                result = demo_qualification(post["text"], niche_name)
+            else:
+                result = qualify_post(
+                    post_text=post["text"],
+                    platform=post["platform"],
+                    niche=niche_name,
+                    post_id=post.get("id", "")
+                )
 
             if result:
                 # Fusion des données du post avec la qualification IA
@@ -158,6 +178,10 @@ def process_posts_batch(posts: list, niche_name: str) -> list:
             continue
 
     print(f"\n  📊 Résultat: {len(opportunities)}/{len(posts)} opportunités qualifiées")
+
+    if dry_run:
+        print("  🧪 Dry-run: 0 appel LLM")
+        return opportunities
 
     # Affichage des stats LLM
     client = _get_llm_client()

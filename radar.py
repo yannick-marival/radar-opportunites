@@ -3,7 +3,9 @@ Orchestrateur principal du Radar d'Opportunités Commerciales.
 Coordonne la collecte, qualification, stockage et notification.
 """
 import argparse
+import os
 import sys
+import tempfile
 from datetime import datetime
 import config
 import database
@@ -89,13 +91,30 @@ def run_radar(dry_run: bool = False):
     Exécute un cycle complet du radar d'opportunités avec rotation des requêtes.
 
     Args:
-        dry_run: Si True, utilise des données de démonstration sans API
+        dry_run: Si True, données de démonstration, aucun appel d'API (ni
+            collecte, ni LLM, ni Telegram) et base SQLite temporaire: le vrai
+            leads.db n'est ni lu ni écrit.
     """
+    if not dry_run:
+        return _run_radar(dry_run=False)
+
+    real_db_path = config.DB_PATH
+    with tempfile.TemporaryDirectory(prefix="radar-dry-run-") as tmpdir:
+        config.DB_PATH = os.path.join(tmpdir, "dry_run_leads.db")
+        try:
+            return _run_radar(dry_run=True)
+        finally:
+            database.close_connection()
+            config.DB_PATH = real_db_path
+
+
+def _run_radar(dry_run: bool):
     start_time = datetime.now()
     print_header()
 
     if dry_run:
-        print("🧪 MODE DRY-RUN ACTIVÉ: Utilisation de données de démonstration\n")
+        print("🧪 MODE DRY-RUN: données de démo, aucun appel d'API, base temporaire")
+        print(f"   (base utilisée: {config.DB_PATH})\n")
     else:
         print(f"🚀 Démarrage du radar - {start_time.strftime('%Y-%m-%d %H:%M:%S')}\n")
 
@@ -170,10 +189,11 @@ def run_radar(dry_run: bool = False):
                 continue
 
             # ÉTAPE 2: Qualification IA
-            print(f"\n🤖 ÉTAPE 2: Qualification IA avec Gemini...")
+            print(f"\n🤖 ÉTAPE 2: Qualification IA{' (simulée)' if dry_run else ''}...")
             qualified_opportunities = ai_qualifier.process_posts_batch(
                 posts=raw_posts,
-                niche_name=niche_name
+                niche_name=niche_name,
+                dry_run=dry_run
             )
             total_qualified += len(qualified_opportunities)
 
@@ -220,7 +240,9 @@ def run_radar(dry_run: bool = False):
                     if opp["score"] >= config.MIN_SCORE
                 ]
 
-                if to_notify:
+                if to_notify and dry_run:
+                    print(f"  🧪 Dry-run: {len(to_notify)} alerte(s) Telegram simulée(s), rien envoyé")
+                elif to_notify:
                     sent_count = notifier.notify_new_opportunities(to_notify)
                     total_notified += sent_count
 

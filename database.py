@@ -12,9 +12,24 @@ import config
 _thread_local = threading.local()
 
 
+def close_connection():
+    """Ferme la connexion du thread courant (elle sera rouverte à la demande)."""
+    conn = getattr(_thread_local, "connection", None)
+    if conn is not None:
+        conn.close()
+        del _thread_local.connection
+    _thread_local.path = None
+
+
 def _get_connection():
-    """Obtient une connexion thread-safe à la base de données."""
+    """Obtient une connexion thread-safe à la base de données.
+
+    Si config.DB_PATH a changé (dry-run, tests), l'ancienne connexion est
+    fermée et une nouvelle est ouverte sur le bon fichier."""
+    if getattr(_thread_local, "path", None) != config.DB_PATH:
+        close_connection()
     if not hasattr(_thread_local, "connection"):
+        _thread_local.path = config.DB_PATH
         _thread_local.connection = sqlite3.connect(
             config.DB_PATH,
             check_same_thread=False,
