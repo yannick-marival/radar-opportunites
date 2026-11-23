@@ -35,14 +35,21 @@ def qualify_post(post_text: str, platform: str, niche: str, post_id: str = "") -
     Returns:
         Dict avec les champs de qualification + audit_score/confidence ou None si rejeté
     """
+    # Déjà vu (retenu OU rejeté lors d'un passage précédent): ne pas requalifier
+    if post_id and (database.is_seen(post_id) or database.opportunity_exists(post_id)):
+        print(f"  ⏭️ Ignoré (déjà vu)")
+        return None
+
+    def seen(verdict: str):
+        # Seulement les décisions définitives. Les erreurs (fail closed) ne
+        # sont pas marquées: le post sera retraité au prochain passage.
+        if post_id:
+            database.mark_seen(post_id, verdict)
+
     # Pré-filtrage: texte trop court ou vide
     if not post_text or len(post_text.strip()) < 15:
         print(f"  ⏭️ Ignoré (texte trop court)")
-        return None
-
-    # Pré-filtrage: déjà en base (ne pas re-qualifier)
-    if post_id and database.opportunity_exists(post_id):
-        print(f"  ⏭️ Ignoré (déjà en base)")
+        seen("rejected_too_short")
         return None
 
     client = _get_llm_client()
@@ -58,6 +65,7 @@ def qualify_post(post_text: str, platform: str, niche: str, post_id: str = "") -
             return None
         elif is_opportunity is False:
             print(f"  ❌ Rejeté par FILTER")
+            seen("rejected_filter")
             return None
         # Si True, on continue
 
@@ -92,6 +100,7 @@ def qualify_post(post_text: str, platform: str, niche: str, post_id: str = "") -
         # Filtre strict: rejette si score < 5 ou pas une opportunité
         if not result.get("is_opportunity") or result.get("score", 0) < 5:
             print(f"  ❌ Score trop faible ({result.get('score', 0)}/10)")
+            seen("rejected_qualifier")
             return None
 
     except Exception as e:
@@ -113,6 +122,7 @@ def qualify_post(post_text: str, platform: str, niche: str, post_id: str = "") -
             # Continue sans audit (pas bloquant)
             pass
 
+    seen("qualified")
     return result
 
 

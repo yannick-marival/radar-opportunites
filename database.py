@@ -108,6 +108,16 @@ def init_database():
             )
         """)
 
+        # Posts déjà vus, y compris ceux rejetés (évite de les requalifier).
+        # Seulement l'identifiant et le verdict: pas de texte ni d'auteur (NLPD).
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS seen_posts (
+                external_id TEXT PRIMARY KEY,
+                verdict TEXT NOT NULL,
+                first_seen DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
         # Index pour les requêtes fréquentes
         conn.execute("CREATE INDEX IF NOT EXISTS idx_external_id ON opportunities(external_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_platform ON opportunities(platform)")
@@ -131,6 +141,25 @@ def opportunity_exists(external_id: str) -> bool:
             (external_id,)
         )
         return cursor.fetchone() is not None
+
+
+def is_seen(external_id: str) -> bool:
+    """True si le post a déjà été traité (retenu ou rejeté)."""
+    with get_db() as conn:
+        cursor = conn.execute(
+            "SELECT 1 FROM seen_posts WHERE external_id = ? LIMIT 1",
+            (external_id,)
+        )
+        return cursor.fetchone() is not None
+
+
+def mark_seen(external_id: str, verdict: str):
+    """Enregistre un post comme vu avec son verdict (le premier verdict reste)."""
+    with get_db() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO seen_posts (external_id, verdict) VALUES (?, ?)",
+            (external_id, verdict)
+        )
 
 
 def insert_opportunity(
@@ -279,6 +308,7 @@ def purge_old_opportunities(conn=None):
     deleted = cursor.rowcount
     if deleted > 0:
         print(f"🗑️ Purge automatique: {deleted} opportunité(s) supprimée(s) (>90 jours)")
+    conn.execute("DELETE FROM seen_posts WHERE first_seen < datetime('now', '-90 days')")
     return deleted
 
 
