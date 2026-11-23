@@ -26,6 +26,59 @@ DEFAULT_PROVIDERS = {
 }
 
 
+# Prix en $ par million de tokens: (entrée, sortie). Relevés le 2026-11-23.
+# Gemini est compté à son prix payant même sur l'offre gratuite (prudence).
+# Un modèle absent de cette table est refusé au démarrage (fail closed):
+# il ne doit jamais être compté à 0.
+MODEL_PRICES_PER_M = {
+    ("groq", "openai/gpt-oss-20b"): (0.075, 0.30),
+    ("groq", "qwen/qwen3.8-27b"): (0.80, 4.00),
+    ("gemini", "gemini-2.5-flash"): (0.30, 2.50),
+}
+
+PROVIDER_ENDPOINTS = {
+    "groq": ("GROQ_API_KEY", "https://api.groq.com/openai/v1"),
+    "deepseek": ("DEEPSEEK_API_KEY", "https://api.deepseek.com/v1"),
+    "gemini": ("GEMINI_API_KEY", ""),  # SDK google-genai
+}
+
+
+class UnpricedModelError(RuntimeError):
+    """Modèle ou fournisseur sans prix connu: le radar refuse de démarrer."""
+
+
+def call_cost(provider: "ProviderConfig", input_tokens: int, output_tokens: int) -> float:
+    """Coût en $ d'un appel, à partir des tokens réels."""
+    return (input_tokens * provider.input_price_per_m
+            + output_tokens * provider.output_price_per_m) / 1_000_000
+
+
+def openai_usage_tokens(usage: Optional[Dict[str, Any]], prompt: str, content: str):
+    """(entrée, sortie) depuis l'usage OpenAI-compatible (Groq, DeepSeek).
+    Chez Groq, completion_tokens inclut déjà les tokens de raisonnement
+    (completion_tokens_details.reasoning_tokens en est un sous-ensemble).
+    Si un fournisseur les comptait à part, total - prompt les rattrape.
+    Sans usage, estimation prudente (1 token pour 3 caractères), jamais 0."""
+    usage = usage or {}
+    prompt_tokens = usage.get("prompt_tokens")
+    completion_tokens = usage.get("completion_tokens")
+    if prompt_tokens is None or completion_tokens is None:
+        return len(prompt) // 3 + 1, len(content) // 3 + 1
+    total = usage.get("total_tokens") or 0
+    return prompt_tokens, max(completion_tokens, total - prompt_tokens)
+
+
+def gemini_usage_tokens(usage: Any, prompt: str, content: str):
+    """(entrée, sortie) depuis usage_metadata Gemini. Les tokens de réflexion
+    (thoughts_token_count) sont facturés comme de la sortie."""
+    prompt_tokens = getattr(usage, "prompt_token_count", None) if usage else None
+    if prompt_tokens is None:
+        return len(prompt) // 3 + 1, len(content) // 3 + 1
+    output = (getattr(usage, "candidates_token_count", None) or 0) \
+        + (getattr(usage, "thoughts_token_count", None) or 0)
+    return prompt_tokens, output
+
+
 class Qualification(BaseModel):
     """Schéma de la réponse QUALIFIER. Sert de response_schema Gemini et de
     validation stricte pour tous les fournisseurs (pas de conversion de type:
@@ -75,7 +128,8 @@ class ProviderConfig:
     api_key: str
     base_url: str
     model: str
-    cost_per_1k_tokens: float
+    input_price_per_m: float
+    output_price_per_m: float
 
 
 class LLMClient:
@@ -123,39 +177,30 @@ class LLMClient:
             if not provider_def.strip():
                 continue
 
-            try:
-                provider_name, model_name = provider_def.strip().split(":", 1)
+            if ":" not in provider_def:
+                raise UnpricedModelError(f"{role}: configuration invalide '{provider_def.strip()}'"
+                                         f" (format attendu fournisseur:modèle)")
+            provider_name, model_name = (x.strip() for x in provider_def.split(":", 1))
 
-                if provider_name == "groq":
-                    providers.append(ProviderConfig(
-                        name="groq",
-                        api_key=os.getenv("GROQ_API_KEY", ""),
-                        base_url="https://api.groq.com/openai/v1",
-                        model=model_name,
-                        cost_per_1k_tokens=0.0  # Groq gratuit
-                    ))
+            if provider_name not in PROVIDER_ENDPOINTS:
+                raise UnpricedModelError(f"{role}: fournisseur inconnu '{provider_name}'")
+            price = MODEL_PRICES_PER_M.get((provider_name, model_name))
+            if price is None:
+                raise UnpricedModelError(
+                    f"{role}: aucun prix connu pour {provider_name}:{model_name}. "
+                    f"Ajoutez-le à MODEL_PRICES_PER_M dans llm_client.py "
+                    f"(le plafond MAX_COST_PER_RUN ne peut pas le compter)."
+                )
 
-                elif provider_name == "deepseek":
-                    providers.append(ProviderConfig(
-                        name="deepseek",
-                        api_key=os.getenv("DEEPSEEK_API_KEY", ""),
-                        base_url="https://api.deepseek.com/v1",
-                        model=model_name,
-                        cost_per_1k_tokens=0.00014  # $0.14/1M tokens = $0.00014/1k
-                    ))
-
-                elif provider_name == "gemini":
-                    providers.append(ProviderConfig(
-                        name="gemini",
-                        api_key=os.getenv("GEMINI_API_KEY", ""),
-                        base_url="",  # Utilise SDK Google
-                        model=model_name,
-                        cost_per_1k_tokens=0.0  # Gemini gratuit (palier gratuit)
-                    ))
-
-            except ValueError:
-                print(f"⚠️ Configuration invalide pour {role}: {provider_def}")
-                continue
+            key_var, base_url = PROVIDER_ENDPOINTS[provider_name]
+            providers.append(ProviderConfig(
+                name=provider_name,
+                api_key=os.getenv(key_var, ""),
+                base_url=base_url,
+                model=model_name,
+                input_price_per_m=price[0],
+                output_price_per_m=price[1],
+            ))
 
         return providers
 
@@ -204,8 +249,10 @@ class LLMClient:
                 data = response.json()
 
                 content = strip_reasoning(data["choices"][0]["message"].get("content"))
-                tokens = data.get("usage", {}).get("total_tokens", 0)
-                cost = (tokens / 1000) * provider.cost_per_1k_tokens
+                prompt_text = " ".join(m.get("content", "") for m in messages)
+                input_tokens, output_tokens = openai_usage_tokens(data.get("usage"), prompt_text, content)
+                tokens = input_tokens + output_tokens
+                cost = call_cost(provider, input_tokens, output_tokens)
 
                 self.total_cost += cost
 
@@ -266,10 +313,10 @@ class LLMClient:
                 )
                 text = response.text or ""
 
-                usage = response.usage_metadata
-                tokens = (usage.total_token_count if usage and usage.total_token_count
-                          else len(system_prompt + user_prompt + text) // 4)
-                cost = (tokens / 1000) * provider.cost_per_1k_tokens
+                input_tokens, output_tokens = gemini_usage_tokens(
+                    response.usage_metadata, system_prompt + user_prompt, text)
+                tokens = input_tokens + output_tokens
+                cost = call_cost(provider, input_tokens, output_tokens)
                 self.total_cost += cost
 
                 return LLMResponse(
@@ -405,6 +452,9 @@ Ce post est-il une vraie demande de recommandation d'outil ? Quels outils recomm
             # Validation stricte: une réponse hors schéma a droit à UN seul
             # nouvel essai, puis on passe au fournisseur suivant.
             for attempt in (1, 2):
+                if self.total_cost >= self.max_cost_per_run:
+                    print(f"  ⚠️ Plafond de coût atteint ({self.max_cost_per_run}$), qualify interrompu")
+                    return None
                 if provider.name == "gemini":
                     response = self._call_gemini(
                         provider, system_prompt, user_prompt,

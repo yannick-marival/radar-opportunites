@@ -38,6 +38,23 @@ MUTATIONS = [
      'return re.sub(r"<think>.*?</think>", "", content or "", flags=re.S).strip()',
      'return (content or "").strip()', "tests/test_llm_client.py"),
 
+    # Plafond de coût
+    ("prix FILTER remis à 0", "llm_client.py",
+     '("groq", "openai/gpt-oss-20b"): (0.075, 0.30),', '("groq", "openai/gpt-oss-20b"): (0.0, 0.0),',
+     "tests/test_cost_cap.py"),
+    ("modèle sans prix compté à 0", "llm_client.py",
+     "price = MODEL_PRICES_PER_M.get((provider_name, model_name))",
+     "price = MODEL_PRICES_PER_M.get((provider_name, model_name), (0.0, 0.0))", "tests/test_cost_cap.py"),
+    ("réflexion Gemini non comptée", "llm_client.py",
+     '+ (getattr(usage, "thoughts_token_count", None) or 0)', "+ 0", "tests/test_cost_cap.py"),
+    ("raisonnement séparé non compté", "llm_client.py",
+     "return prompt_tokens, max(completion_tokens, total - prompt_tokens)",
+     "return prompt_tokens, completion_tokens", "tests/test_cost_cap.py"),
+    ("démarrage non vérifié", "radar.py",
+     "        client = ai_qualifier.init_llm_client()\n    except llm_client.UnpricedModelError as e:",
+     "        client = type('C', (), {'max_cost_per_run': '?'})()\n    except llm_client.UnpricedModelError as e:",
+     "tests/test_cost_cap.py"),
+
     # X uniquement
     ("TikTok toujours actif", "radar.py",
      'if config.platform_enabled("tiktok") and has_apify:', "if True:", "tests/test_platforms.py"),

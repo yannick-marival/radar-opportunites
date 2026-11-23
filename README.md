@@ -40,7 +40,7 @@ cp .env.example .env
 - `ENABLED_PLATFORMS=x` : plateformes actives (`x`, `tiktok`, `instagram`)
 - `MIN_SCORE=7` : score minimum pour une alerte Telegram (et pour l'AUDITOR)
 - `MAX_QUERIES_PER_RUN=6` : requêtes par passage (rotation sur les 8)
-- `MAX_COST_PER_RUN=1.0` : plafond de coût LLM par passage (voir la limite dans `ARCHITECTURE_MULTI_FOURNISSEURS.md`)
+- `MAX_COST_PER_RUN=1.0` : plafond de coût LLM par passage, calculé avec les tokens réels et les prix par modèle (`ARCHITECTURE_MULTI_FOURNISSEURS.md`). Un modèle sans prix connu est refusé au démarrage.
 - `MAX_ALERT_RETRIES=3` : renvois maximum d'une alerte en échec
 
 ### 3. Dry-run

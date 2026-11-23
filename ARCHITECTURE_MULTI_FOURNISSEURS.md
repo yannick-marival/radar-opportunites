@@ -72,8 +72,20 @@ Chaque rôle accepte une cascade `fournisseur:modèle,fournisseur:modèle` : si 
 
 Seules les décisions définitives (texte trop court, rejet FILTER, rejet QUALIFIER, retenu) sont enregistrées dans `seen_posts`.
 
-### Limite connue du plafond de coût
-`MAX_COST_PER_RUN` est bien lu, mais le coût de chaque appel est calculé avec `cost_per_1k_tokens`, qui vaut **0** pour Groq et pour Gemini dans `llm_client.py` (seul DeepSeek a un tarif). Tant que ces tarifs ne sont pas renseignés, le plafond ne se déclenche jamais avec la configuration par défaut.
+### Plafond de coût
+Chaque appel est compté avec les tokens réels renvoyés par l'API et les prix de `MODEL_PRICES_PER_M` (`llm_client.py`), en $ par million de tokens, relevés le 2026-11-23 :
+
+| Modèle | Entrée | Sortie |
+|---|---|---|
+| `groq:openai/gpt-oss-20b` | 0,075 | 0,30 |
+| `groq:qwen/qwen3.8-27b` (preview chez Groq) | 0,80 | 4,00 |
+| `gemini:gemini-2.5-flash` (compté même sur l'offre gratuite) | 0,30 | 2,50 |
+
+- Gemini : `thoughts_token_count` (réflexion) est compté comme de la sortie.
+- Groq : `completion_tokens` inclut déjà les tokens de raisonnement ; si `total_tokens` dépasse entrée + sortie, l'écart est compté en sortie.
+- Sans `usage` dans la réponse : estimation prudente (1 token pour 3 caractères), jamais 0.
+- Un modèle ou fournisseur absent de la table est **refusé au démarrage** (`UnpricedModelError`, code de sortie 1), y compris en dry-run. DeepSeek n'a pas de prix renseigné : il faut l'ajouter à la table avant de l'utiliser.
+- Le plafond est vérifié avant chaque appel (y compris le nouvel essai du QUALIFIER).
 
 ---
 

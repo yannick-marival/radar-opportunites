@@ -11,6 +11,7 @@ import config
 import database
 import scrapers
 import ai_qualifier
+import llm_client
 import notifier
 
 
@@ -171,6 +172,14 @@ def _run_radar(dry_run: bool):
         print(f"   (base utilisée: {config.DB_PATH})\n")
     else:
         print(f"🚀 Démarrage du radar - {start_time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+
+    # Prix des modèles vérifiés avant tout appel (fail closed)
+    try:
+        client = ai_qualifier.init_llm_client()
+    except llm_client.UnpricedModelError as e:
+        print(f"❌ Démarrage refusé: {e}")
+        raise SystemExit(1)
+    print(f"💰 Plafond de coût LLM: {client.max_cost_per_run}$ par passage")
 
     if not dry_run:
         log_apify_status()

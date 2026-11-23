@@ -23,6 +23,12 @@ def _get_llm_client():
     return _llm_client
 
 
+def init_llm_client():
+    """Crée le client LLM au démarrage: refuse (UnpricedModelError) un modèle
+    sans prix connu avant tout appel. Aucun appel réseau."""
+    return _get_llm_client()
+
+
 def qualify_post(post_text: str, platform: str, niche: str, post_id: str = "") -> Optional[Dict[str, Any]]:
     """
     Qualifie un post avec l'architecture multi-fournisseurs et retourne les données structurées.
