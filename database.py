@@ -183,7 +183,8 @@ def insert_opportunity(
     url: str,
     audit_score: Optional[int] = None,
     confidence: Optional[str] = None,
-    auditor_model: Optional[str] = None
+    auditor_model: Optional[str] = None,
+    status: str = "Nouveau"
 ) -> Optional[int]:
     """Insère une nouvelle opportunité si elle n'existe pas déjà."""
     if opportunity_exists(external_id):
@@ -194,12 +195,12 @@ def insert_opportunity(
             INSERT INTO opportunities (
                 external_id, platform, niche, score, monetization_type,
                 estimated_value, original_text, summary, suggested_reply,
-                dm_closing_script, url, audit_score, confidence, auditor_model
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                dm_closing_script, url, audit_score, confidence, auditor_model, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             external_id, platform, niche, score, monetization_type,
             estimated_value, original_text, summary, suggested_reply,
-            dm_closing_script, url, audit_score, confidence, auditor_model
+            dm_closing_script, url, audit_score, confidence, auditor_model, status
         ))
         conn.commit()
         return cursor.lastrowid
@@ -250,6 +251,7 @@ def get_alerts_to_retry(min_score: int, max_retries: int) -> List[Dict[str, Any]
             SELECT * FROM opportunities
             WHERE notified = 0 AND score >= ?
               AND notify_attempts >= 1 AND notify_attempts <= ?
+              AND status != 'À vérifier'
             ORDER BY created_at, id
         """, (min_score, max_retries))
         return [dict(row) for row in cursor.fetchall()]
@@ -316,6 +318,7 @@ def get_stats() -> Dict[str, Any]:
             SELECT
                 COUNT(*) as total,
                 COUNT(CASE WHEN status = 'Nouveau' THEN 1 END) as nouveaux,
+                COUNT(CASE WHEN status = 'À vérifier' THEN 1 END) as a_verifier,
                 COUNT(CASE WHEN status IN ('Contacté', 'En discussion') THEN 1 END) as en_cours,
                 COUNT(CASE WHEN status = 'Gagné' THEN 1 END) as gagnes,
                 COUNT(CASE WHEN status = 'Perdu' THEN 1 END) as perdus,
@@ -332,6 +335,7 @@ def get_stats() -> Dict[str, Any]:
         return {
             "total": total,
             "nouveaux": row["nouveaux"],
+            "a_verifier": row["a_verifier"],
             "en_cours": row["en_cours"],
             "gagnes": gagnes,
             "perdus": row["perdus"],
@@ -341,14 +345,14 @@ def get_stats() -> Dict[str, Any]:
 
 
 def purge_old_opportunities(conn=None):
-    """Purge les opportunités 'Nouveau' et 'Perdu' de plus de 90 jours (NLPD)."""
+    """Purge les opportunités 'Nouveau', 'À vérifier' et 'Perdu' de plus de 90 jours (NLPD)."""
     if conn is None:
         with get_db() as conn:
             return purge_old_opportunities(conn)
 
     cursor = conn.execute("""
         DELETE FROM opportunities
-        WHERE status IN ('Nouveau', 'Perdu')
+        WHERE status IN ('Nouveau', 'À vérifier', 'Perdu')
         AND created_at < datetime('now', '-90 days')
     """)
     deleted = cursor.rowcount

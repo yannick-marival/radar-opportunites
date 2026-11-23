@@ -44,6 +44,7 @@ cp .env.example .env
 - `MAX_QUERIES_PER_RUN=6` : requêtes par passage (rotation sur les 8)
 - `MAX_COST_PER_RUN=1.0` : plafond de coût LLM par passage, calculé avec les tokens réels et les prix par modèle (`ARCHITECTURE_MULTI_FOURNISSEURS.md`). Un modèle sans prix connu est refusé au démarrage.
 - `MAX_ALERT_RETRIES=3` : renvois maximum d'une alerte en échec
+- `AUDIT_MIN_SCORE=5`, `AUDIT_MAX_GAP=4` : pas d'alerte Telegram si l'audit est < 5, si l'écart QUALIFIER/AUDITOR est de 4 points ou plus, ou si l'audit a échoué ; l'opportunité est stockée avec le statut **« À vérifier »** (filtre et compteur dans le tableau de bord)
 
 ### 3. Dry-run
 

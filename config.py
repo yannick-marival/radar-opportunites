@@ -64,6 +64,13 @@ MIN_APIFY_CREDIT_PCT = float(os.getenv("MIN_APIFY_CREDIT_PCT") or "10")
 # suivant, après l'envoi initial. Au-delà, l'alerte est abandonnée (logs).
 MAX_ALERT_RETRIES = int(os.getenv("MAX_ALERT_RETRIES") or "3")
 
+# Garde-fou de l'AUDITOR: pas d'alerte Telegram si l'audit est < AUDIT_MIN_SCORE,
+# si l'écart QUALIFIER/AUDITOR est >= AUDIT_MAX_GAP, ou si l'audit n'a pas pu
+# avoir lieu (fail closed). L'opportunité est stockée avec le statut REVIEW_STATUS.
+AUDIT_MIN_SCORE = int(os.getenv("AUDIT_MIN_SCORE") or "5")
+AUDIT_MAX_GAP = int(os.getenv("AUDIT_MAX_GAP") or "4")
+REVIEW_STATUS = "À vérifier"
+
 # Plateformes actives (séparées par des virgules): x, tiktok, instagram.
 # Par défaut X uniquement. Le code TikTok/Instagram est conservé: pour le
 # réactiver, ENABLED_PLATFORMS=x,tiktok,instagram.

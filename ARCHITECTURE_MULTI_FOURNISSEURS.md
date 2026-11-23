@@ -13,7 +13,8 @@ Chaque post X jamais vu passe par une cascade à 3 rôles :
      ↓ is_opportunity et score ≥ 5
 👁️ AUDITOR    groq:qwen/qwen3.8-27b       second score, seulement si score ≥ MIN_SCORE
      ↓
-✅ Opportunité stockée, alerte Telegram si score ≥ MIN_SCORE
+✅ Opportunité stockée, alerte Telegram si score ≥ MIN_SCORE ET audit ≥ 5 ET écart < 4
+   (sinon statut « À vérifier », sans alerte)
 ```
 
 Modèles vérifiés auprès des API le 2026-11-23 (Groq liste `openai/gpt-oss-20b` et `qwen/qwen3.8-27b` ; `qwen/qwen3.6-27b` n'est plus listé ; Gemini liste `models/gemini-2.5-flash`).
@@ -67,7 +68,7 @@ Chaque rôle accepte une cascade `fournisseur:modèle,fournisseur:modèle` : si 
 |---|---|
 | FILTER en erreur sur tous les fournisseurs | Post rejeté pour ce passage, **non** marqué vu : requalifié au passage suivant |
 | QUALIFIER en erreur ou hors schéma (après le nouvel essai) | Idem |
-| AUDITOR en erreur | Pas bloquant : `audit_score` = score du QUALIFIER, `confidence = unknown` |
+| AUDITOR en erreur | `audit_score` = score du QUALIFIER, `confidence = unknown` : opportunité stockée « À vérifier », pas d'alerte |
 | Plafond `MAX_COST_PER_RUN` atteint | FILTER et QUALIFIER refusent (post retraité plus tard), AUDITOR renvoie le score d'origine |
 | Gemini 402/429 | 429 : attente puis nouvel essai ; 402 (crédits épuisés) : échec immédiat |
 

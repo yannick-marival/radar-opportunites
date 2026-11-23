@@ -132,6 +132,25 @@ def qualify_post(post_text: str, platform: str, niche: str, post_id: str = "") -
     return result
 
 
+def review_reason(opp: Dict[str, Any]) -> Optional[str]:
+    """Raison de garder l'opportunité « À vérifier » au lieu d'alerter, ou None.
+
+    - audit absent ou en échec (confidence 'unknown': audit() renvoie alors le
+      score du QUALIFIER, ce n'est pas un second avis) -> à vérifier;
+    - audit < config.AUDIT_MIN_SCORE -> à vérifier;
+    - écart QUALIFIER/AUDITOR >= config.AUDIT_MAX_GAP -> à vérifier.
+    """
+    audit = opp.get("audit_score")
+    if audit is None or opp.get("confidence") in (None, "unknown"):
+        return "audit indisponible"
+    if audit < config.AUDIT_MIN_SCORE:
+        return f"audit {audit}/10 < {config.AUDIT_MIN_SCORE}"
+    gap = abs(opp["score"] - audit)
+    if gap >= config.AUDIT_MAX_GAP:
+        return f"écart QUALIFIER/AUDITOR de {gap} points (>= {config.AUDIT_MAX_GAP})"
+    return None
+
+
 def demo_qualification(post_text: str, niche: str) -> Dict[str, Any]:
     """Qualification factice pour --dry-run: aucun appel à un fournisseur LLM."""
     return {
@@ -143,8 +162,8 @@ def demo_qualification(post_text: str, niche: str) -> Dict[str, Any]:
         "summary": f"[dry-run] {post_text[:80]}",
         "suggested_reply": "[dry-run] Réponse simulée, aucun LLM appelé.",
         "dm_closing_script": "[dry-run] Message simulé.",
-        "audit_score": None,
-        "confidence": "unknown",
+        "audit_score": 8,          # audit simulé (dry-run): passe le garde-fou
+        "confidence": "high",
     }
 
 

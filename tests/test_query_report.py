@@ -54,6 +54,7 @@ def test_per_query_report(monkeypatch, capsys):
     out = capsys.readouterr().out
 
     # FILTER gpt-oss-20b: 1M tokens d'entrée = 0.075 $ par appel; AUDITOR qwen: 0.80 $
-    assert f"'{Q1}': 1 / 1 / 1 / 0 / 0 / $0.075000" in out
-    assert f"'{Q2}': 3 / 2 / 2 / 1 / 1 / $0.950000" in out
+    # DDG / tweets / FILTER / qualifiés / à vérifier / alertes / coût
+    assert f"'{Q1}': 1 / 1 / 1 / 0 / 0 / 0 / $0.075000" in out
+    assert f"'{Q2}': 3 / 2 / 2 / 1 / 0 / 1 / $0.950000" in out
     assert "Coût LLM total du passage: $1.025000" in out

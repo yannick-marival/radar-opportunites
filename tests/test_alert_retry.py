@@ -12,7 +12,7 @@ import radar
 OPP = {
     "score": 9, "monetization_type": "Recommandation d'outil", "estimated_value": "?",
     "summary": "s", "suggested_reply": "r", "dm_closing_script": "d",
-    "is_opportunity": True, "niche": "n",
+    "is_opportunity": True, "niche": "n", "audit_score": 9, "confidence": "high",
 }
 POST = {"id": "x:1", "platform": "X", "text": "alternative to Notion?", "author": "a",
         "url": "https://x.com/a/status/1"}

@@ -13,7 +13,7 @@ import radar
 OPP = {
     "score": 9, "platform": "X", "niche": "n", "monetization_type": "Recommandation d'outil",
     "estimated_value": "?", "summary": "s", "suggested_reply": "r", "dm_closing_script": "d",
-    "url": "https://x.com/a/status/1",
+    "url": "https://x.com/a/status/1", "audit_score": 9, "confidence": "high",
 }
 
 

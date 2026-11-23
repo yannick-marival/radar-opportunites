@@ -79,16 +79,18 @@ QUERY_STATS: dict = {}
 
 def _query_stat(keyword: str) -> dict:
     return QUERY_STATS.setdefault(keyword, {"ddg": 0, "tweets": 0, "filter": 0,
-                                            "qualified": 0, "alerts": 0, "cost": 0.0})
+                                            "qualified": 0, "review": 0, "alerts": 0,
+                                            "cost": 0.0})
 
 
 def print_query_report():
     if not QUERY_STATS:
         return
-    print(f"\n📊 PAR REQUÊTE (résultats DDG / tweets retenus / passés au FILTER / qualifiés / alertes / coût)")
+    print(f"\n📊 PAR REQUÊTE (résultats DDG / tweets retenus / passés au FILTER / qualifiés / "
+          f"à vérifier / alertes / coût)")
     for keyword, s in QUERY_STATS.items():
         print(f"   '{keyword}': {s['ddg']} / {s['tweets']} / {s['filter']} / {s['qualified']} / "
-              f"{s['alerts']} / ${s['cost']:.6f}")
+              f"{s['review']} / {s['alerts']} / ${s['cost']:.6f}")
 
 
 def collect_queries(queries: list) -> list:
@@ -318,6 +320,7 @@ def _run_radar(dry_run: bool):
     total_new = 0
     QUERY_STATS.clear()
     total_notified = 0
+    total_review = 0
 
     # ROTATION DES REQUÊTES (économise les crédits)
     all_queries = build_query_list()
@@ -403,6 +406,7 @@ def _run_radar(dry_run: bool):
             new_opportunities = []
 
             for opp in qualified_opportunities:
+                reason = ai_qualifier.review_reason(opp)
                 opp_id = database.insert_opportunity(
                     external_id=opp["id"],
                     platform=opp["platform"],
@@ -417,13 +421,18 @@ def _run_radar(dry_run: bool):
                     url=opp["url"],
                     audit_score=opp.get("audit_score"),
                     confidence=opp.get("confidence"),
-                    auditor_model=opp.get("auditor_model")
+                    auditor_model=opp.get("auditor_model"),
+                    status=config.REVIEW_STATUS if reason else "Nouveau",
                 )
 
                 if opp_id:
-                    new_opportunities.append({**opp, "db_id": opp_id})
+                    new_opportunities.append({**opp, "db_id": opp_id, "review_reason": reason})
                     total_new += 1
                     print(f"  ✅ Nouvelle opportunité #{opp_id} ajoutée (Score: {opp['score']}/10)")
+                    if reason:
+                        total_review += 1
+                        _query_stat(opp.get("query", "?"))["review"] += 1
+                        print(f"  🔎 #{opp_id} « {config.REVIEW_STATUS} » ({reason}): pas d'alerte Telegram")
                 else:
                     print(f"  ⏭️ Opportunité déjà connue, ignorée")
 
@@ -431,10 +440,10 @@ def _run_radar(dry_run: bool):
             if new_opportunities:
                 print(f"\n📢 ÉTAPE 4: Envoi des notifications Telegram...")
 
-                # Filtre selon le score minimum
+                # Filtre selon le score minimum et le garde-fou de l'AUDITOR
                 to_notify = [
                     opp for opp in new_opportunities
-                    if opp["score"] >= config.MIN_SCORE
+                    if opp["score"] >= config.MIN_SCORE and not opp["review_reason"]
                 ]
 
                 if to_notify and dry_run:
@@ -454,7 +463,7 @@ def _run_radar(dry_run: bool):
                     for opp in to_notify:
                         database.record_alert_attempt(opp["db_id"], sent=opp["db_id"] in sent_ids)
                 else:
-                    print(f"  ℹ️ Aucune opportunité ne dépasse le score minimum ({config.MIN_SCORE}/10)")
+                    print(f"  ℹ️ Aucune alerte: score < {config.MIN_SCORE}/10 ou « {config.REVIEW_STATUS} »")
 
         except Exception as e:
             print(f"\n❌ Erreur lors du traitement de '{niche_name}': {str(e)}")
@@ -476,6 +485,7 @@ def _run_radar(dry_run: bool):
     print(f"📡 Posts collectés: {total_collected}")
     print(f"✅ Opportunités qualifiées: {total_qualified}")
     print(f"🆕 Nouvelles opportunités: {total_new}")
+    print(f"🔎 « {config.REVIEW_STATUS} » (sans alerte): {total_review}")
     print(f"📢 Notifications envoyées: {total_notified}")
     print(f"🔁 Alertes renvoyées avec succès: {total_resent}")
     print_query_report()
@@ -487,6 +497,7 @@ def _run_radar(dry_run: bool):
     print(f"\n💰 BASE DE DONNÉES:")
     print(f"   Total opportunités: {stats['total']}")
     print(f"   À contacter: {stats['nouveaux']}")
+    print(f"   À vérifier: {stats['a_verifier']}")
     print(f"   En cours: {stats['en_cours']}")
     print(f"   Gagnées: {stats['gagnes']}")
     print(f"   Taux de conversion: {stats['taux_conversion']}%")

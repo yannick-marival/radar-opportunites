@@ -242,6 +242,27 @@ MUTATIONS = [
     ("doublons non retirés", "radar.py",
      'if post["id"] not in seen_ids:', "if True:", "tests/test_explain.py"),
 
+    # Garde-fou de l'AUDITOR (« À vérifier »)
+    ("alerte malgré « À vérifier »", "radar.py",
+     'if opp["score"] >= config.MIN_SCORE and not opp["review_reason"]',
+     'if opp["score"] >= config.MIN_SCORE', "tests/test_audit_gate.py"),
+    ("audit < 5 accepté", "ai_qualifier.py",
+     "if audit < config.AUDIT_MIN_SCORE:", "if False:", "tests/test_audit_gate.py"),
+    ("écart de 4 accepté", "ai_qualifier.py",
+     "if gap >= config.AUDIT_MAX_GAP:", "if gap > config.AUDIT_MAX_GAP:", "tests/test_audit_gate.py"),
+    ("audit en échec accepté", "ai_qualifier.py",
+     'if audit is None or opp.get("confidence") in (None, "unknown"):', "if audit is None:",
+     "tests/test_audit_gate.py"),
+    ("statut « À vérifier » non stocké", "radar.py",
+     'status=config.REVIEW_STATUS if reason else "Nouveau",', 'status="Nouveau",', "tests/test_audit_gate.py"),
+    ("« À vérifier » renvoyé", "database.py",
+     "\n              AND status != 'À vérifier'", "", "tests/test_audit_gate.py"),
+    ("statut refusé par le tableau de bord", "dashboard.py",
+     "ALLOWED_STATUSES = ['Nouveau', 'À vérifier',", "ALLOWED_STATUSES = ['Nouveau',", "tests/test_audit_gate.py"),
+    ("seuil d'audit à 4", "config.py",
+     'AUDIT_MIN_SCORE = int(os.getenv("AUDIT_MIN_SCORE") or "5")',
+     'AUDIT_MIN_SCORE = int(os.getenv("AUDIT_MIN_SCORE") or "4")', "tests/test_audit_gate.py"),
+
     # Logs du passage
     ("résultats DDG non comptés", "scrapers.py",
      'RUN_STATS["ddg_results"] += len(search_results)', 'RUN_STATS["ddg_results"] += 0',

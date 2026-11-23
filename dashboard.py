@@ -48,7 +48,7 @@ app.jinja_env.filters["safe_url"] = safe_url
 app.jinja_env.filters["money"] = money
 
 # Liste blanche des statuts autorisés (validation)
-ALLOWED_STATUSES = ['Nouveau', 'Contacté', 'En discussion', 'Gagné', 'Perdu']
+ALLOWED_STATUSES = ['Nouveau', 'À vérifier', 'Contacté', 'En discussion', 'Gagné', 'Perdu']
 
 # Template HTML avec Tailwind CSS en CDN
 HTML_TEMPLATE = """
@@ -101,7 +101,7 @@ HTML_TEMPLATE = """
 
     <main class="container mx-auto px-6 py-8">
         <!-- KPIs -->
-        <div class="grid grid-cols-1 md:grid-cols-5 gap-4 mb-8">
+        <div class="grid grid-cols-1 md:grid-cols-6 gap-4 mb-8">
             <div class="bg-dark-card rounded-lg p-6 border border-dark-border">
                 <div class="text-gray-400 text-sm">Total Opportunités</div>
                 <div class="text-3xl font-bold mt-2">{{ stats.total }}</div>
@@ -109,6 +109,10 @@ HTML_TEMPLATE = """
             <div class="bg-dark-card rounded-lg p-6 border border-dark-border">
                 <div class="text-gray-400 text-sm">À Contacter</div>
                 <div class="text-3xl font-bold mt-2 text-yellow-400">{{ stats.nouveaux }}</div>
+            </div>
+            <div class="bg-dark-card rounded-lg p-6 border border-dark-border">
+                <div class="text-gray-400 text-sm">À Vérifier</div>
+                <div class="text-3xl font-bold mt-2 text-orange-400">{{ stats.a_verifier }}</div>
             </div>
             <div class="bg-dark-card rounded-lg p-6 border border-dark-border">
                 <div class="text-gray-400 text-sm">En Cours</div>
@@ -136,6 +140,7 @@ HTML_TEMPLATE = """
                 <select id="filterStatus" class="bg-dark-bg border border-dark-border rounded px-4 py-2 text-gray-100">
                     <option value="">Tous les statuts</option>
                     <option value="Nouveau">Nouveau</option>
+                    <option value="À vérifier">À vérifier</option>
                     <option value="Contacté">Contacté</option>
                     <option value="En discussion">En discussion</option>
                     <option value="Gagné">Gagné</option>
@@ -206,6 +211,7 @@ HTML_TEMPLATE = """
                     <select class="js-status bg-dark-bg border border-dark-border rounded px-4 py-2 text-gray-100"
                             data-id="{{ opp.id }}">
                         <option value="Nouveau" {% if opp.status == 'Nouveau' %}selected{% endif %}>🆕 Nouveau</option>
+                        <option value="À vérifier" {% if opp.status == 'À vérifier' %}selected{% endif %}>🔎 À vérifier</option>
                         <option value="Contacté" {% if opp.status == 'Contacté' %}selected{% endif %}>📧 Contacté</option>
                         <option value="En discussion" {% if opp.status == 'En discussion' %}selected{% endif %}>💬 En discussion</option>
                         <option value="Gagné" {% if opp.status == 'Gagné' %}selected{% endif %}>✅ Gagné</option>
