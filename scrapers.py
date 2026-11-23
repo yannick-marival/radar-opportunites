@@ -2,6 +2,7 @@
 Collecte multi-plateformes résiliente (TikTok, Instagram, X/Twitter).
 Utilise Apify et DuckDuckGo avec gestion d'erreurs isolée par plateforme.
 """
+import logging
 import re
 import time
 from datetime import datetime, timedelta, timezone
@@ -304,6 +305,67 @@ def scrape_x_apify(query: str) -> List[Dict[str, Any]]:
         raise ScraperError(f"Erreur X (Apify): {str(e)}")
 
 
+class _EngineErrors(logging.Handler):
+    """Récupère les erreurs par moteur que ddgs journalise sans les propager."""
+    def __init__(self):
+        super().__init__(level=logging.INFO)
+        self.errors = []
+
+    def emit(self, record):
+        if record.getMessage().startswith("Error in engine"):
+            self.errors.append(record.getMessage()[:160])
+
+
+_NO_RESULTS = "No results found."
+
+
+def _ddg_text(ddgs_query: str) -> List[Dict[str, Any]]:
+    """Recherche ddgs sur les moteurs web de config.DDG_BACKENDS (sans Wikipédia).
+
+    - Un moteur en échec ne fait pas tomber la requête: ddgs garde les
+      résultats des autres; chaque échec de moteur est affiché.
+    - Si la requête entière échoue (aucun moteur n'a répondu), UN seul
+      nouvel essai, puis on renvoie [] avec un log clair.
+    - « No results found. » sans erreur de moteur = 0 résultat, pas d'essai.
+    """
+    ddgs_logger = logging.getLogger("ddgs.ddgs")
+    for attempt in (1, 2):
+        handler = _EngineErrors()
+        previous_level = ddgs_logger.level
+        ddgs_logger.addHandler(handler)
+        ddgs_logger.setLevel(logging.INFO)
+        try:
+            with DDGS() as ddgs:
+                results = list(ddgs.text(
+                    ddgs_query,
+                    region="wt-wt",
+                    safesearch="off",
+                    timelimit="d",  # Dernières 24 heures
+                    max_results=config.COLLECTION_LIMITS["duckduckgo"],
+                    backend=config.DDG_BACKENDS,
+                ))
+            error = None
+        except Exception as e:
+            results, error = [], e
+        finally:
+            ddgs_logger.removeHandler(handler)
+            ddgs_logger.setLevel(previous_level)
+
+        for message in handler.errors:
+            print(f"    ⚠️ ddgs, moteur en échec (ignoré): {message}")
+
+        if error is None:
+            return results
+        if str(error) == _NO_RESULTS and not handler.errors:
+            return []
+        if attempt == 1:
+            print(f"    ⚠️ ddgs: requête en échec ({type(error).__name__}: {str(error)[:120]}), nouvel essai unique...")
+        else:
+            print(f"    ❌ ddgs: requête abandonnée après un nouvel essai "
+                  f"({type(error).__name__}: {str(error)[:120]}), on passe à la suite")
+    return []
+
+
 def scrape_x_duckduckgo(query: str) -> List[Dict[str, Any]]:
     """
     Collecte sur X/Twitter via DuckDuckGo (100% gratuit).
@@ -313,14 +375,7 @@ def scrape_x_duckduckgo(query: str) -> List[Dict[str, Any]]:
         ddgs_query = f"site:x.com {query}"
         print(f"  🦆 X (DuckDuckGo): Recherche pour '{ddgs_query}'...")
 
-        with DDGS() as ddgs:
-            search_results = list(ddgs.text(
-                ddgs_query,
-                region="wt-wt",
-                safesearch="off",
-                timelimit="d",  # Dernières 24 heures
-                max_results=config.COLLECTION_LIMITS["duckduckgo"]
-            ))
+        search_results = _ddg_text(ddgs_query)
 
         RUN_STATS["ddg_queries"] += 1
         RUN_STATS["ddg_results"] += len(search_results)

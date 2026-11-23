@@ -66,6 +66,11 @@ APIFY_ACTORS = {
     "x_twitter": "kaitoeasyapi/twitter-x-data-tweet-scraper-pay-per-result-cheapest"
 }
 
+# Moteurs web interrogés par ddgs pour la collecte X. Wikipédia est exclu:
+# inutile pour des tweets, et avec la région wt-wt il appelle wt.wikipedia.org
+# (domaine inexistant).
+DDG_BACKENDS = os.getenv("DDG_BACKENDS") or "duckduckgo,bing,brave,google,mojeek,yahoo,yandex"
+
 # Limites de collecte (pour économiser les crédits Apify)
 COLLECTION_LIMITS = {
     "tiktok": 10,  # 10 résultats récents par requête

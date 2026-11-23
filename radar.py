@@ -208,7 +208,9 @@ def _run_radar(dry_run: bool):
     total_queries = len(all_queries)
 
     # Lire l'index de rotation depuis la base
-    rotation_index = int(database.get_state("rotation_index", "0"))
+    # Modulo: un index enregistré avec une ancienne liste plus longue (ex. 12
+    # avec 35 requêtes) reste valide, on l'affiche ramené à la liste actuelle.
+    rotation_index = int(database.get_state("rotation_index", "0")) % total_queries
     queries_to_run = config.MAX_QUERIES_PER_RUN
 
     print(f"🔄 Rotation: {queries_to_run} requêtes sur {total_queries} (index: {rotation_index})")
