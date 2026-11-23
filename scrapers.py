@@ -4,6 +4,7 @@ Utilise Apify et DuckDuckGo avec gestion d'erreurs isolée par plateforme.
 """
 import re
 import time
+from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any, Optional
 from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
 from apify_client import ApifyClient
@@ -34,6 +35,48 @@ def x_external_id(url: str) -> Optional[str]:
     """Identifiant X stable « x:<numéro /status/> », ou None si l'URL n'en a pas."""
     match = _X_STATUS_RE.search(url or "")
     return f"x:{match.group(1)}" if match else None
+
+
+# Les identifiants de tweet sont des Snowflake: les 41 bits de poids fort
+# donnent l'heure de création en ms depuis l'époque Twitter.
+_TWITTER_EPOCH_MS = 1288834974657
+
+# Compteurs du passage en cours (remis à zéro par reset_run_stats)
+RUN_STATS = {"ddg_queries": 0, "ddg_results": 0}
+
+
+def reset_run_stats():
+    RUN_STATS.update(ddg_queries=0, ddg_results=0)
+
+
+def tweet_datetime(external_id: str) -> Optional[datetime]:
+    """Date de création (UTC) déduite de l'identifiant « x:<numéro> », ou None."""
+    match = re.fullmatch(r"x:(\d+)", external_id or "")
+    if not match:
+        return None
+    snowflake = int(match.group(1))
+    if snowflake < (1 << 22):  # identifiant antérieur aux Snowflake (2010)
+        return None
+    ms = (snowflake >> 22) + _TWITTER_EPOCH_MS
+    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
+
+
+def newest_tweet(posts: List[Dict[str, Any]]) -> Optional[datetime]:
+    """Date du tweet le plus récent d'une liste de posts, ou None."""
+    dates = [d for d in (tweet_datetime(p.get("id", "")) for p in posts) if d]
+    return max(dates) if dates else None
+
+
+def format_age(when: Optional[datetime], now: Optional[datetime] = None) -> str:
+    """« il y a 3 h 05 min (2026-11-23 06:12 UTC) » ou « aucun tweet »."""
+    if when is None:
+        return "aucun tweet"
+    now = now or datetime.now(timezone.utc)
+    minutes = max(0, int((now - when).total_seconds() // 60))
+    days, rest = divmod(minutes, 24 * 60)
+    hours, mins = divmod(rest, 60)
+    age = f"{days} j {hours} h" if days else f"{hours} h {mins:02d} min"
+    return f"il y a {age} ({when.strftime('%Y-%m-%d %H:%M')} UTC)"
 
 
 def _safe_get(data: dict, *keys, default=""):
@@ -279,6 +322,9 @@ def scrape_x_duckduckgo(query: str) -> List[Dict[str, Any]]:
                 max_results=config.COLLECTION_LIMITS["duckduckgo"]
             ))
 
+        RUN_STATS["ddg_queries"] += 1
+        RUN_STATS["ddg_results"] += len(search_results)
+
         results = []
         skipped = 0
         for item in search_results:
@@ -296,12 +342,13 @@ def scrape_x_duckduckgo(query: str) -> List[Dict[str, Any]]:
                 "text": item.get("body", ""),
                 "author": "unknown",  # DuckDuckGo ne fournit pas l'auteur
                 "url": url,
-                "created_at": "",  # Pas de date précise via DDG
+                "created_at": tweet_datetime(external_id).isoformat() if tweet_datetime(external_id) else "",
                 "comments": 0,
                 "raw_data": item
             })
 
-        print(f"  ✅ X (DuckDuckGo): {len(results)} tweets retenus ({skipped} sans /status/ ignorés)")
+        print(f"  ✅ X (DuckDuckGo): {len(search_results)} résultats, {len(results)} tweets retenus "
+              f"({skipped} sans /status/ ignorés), plus récent: {format_age(newest_tweet(results))}")
         return results
 
     except Exception as e:

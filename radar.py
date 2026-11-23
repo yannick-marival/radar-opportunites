@@ -127,6 +127,8 @@ def _run_radar(dry_run: bool):
         return
 
     # Statistiques globales
+    scrapers.reset_run_stats()
+    newest_seen = None
     total_collected = 0
     total_qualified = 0
     total_new = 0
@@ -183,6 +185,9 @@ def _run_radar(dry_run: bool):
                 raw_posts = collect_queries(queries)
 
             total_collected += len(raw_posts)
+            batch_newest = scrapers.newest_tweet(raw_posts)
+            if batch_newest and (newest_seen is None or batch_newest > newest_seen):
+                newest_seen = batch_newest
 
             if not raw_posts:
                 print(f"  ⚠️ Aucun post collecté pour cette niche")
@@ -266,6 +271,9 @@ def _run_radar(dry_run: bool):
     print(f"📊 RAPPORT FINAL")
     print(f"{'='*60}")
     print(f"⏱️ Durée: {duration:.1f}s")
+    print(f"🦆 Résultats DuckDuckGo: {scrapers.RUN_STATS['ddg_results']} "
+          f"(sur {scrapers.RUN_STATS['ddg_queries']} requête(s))")
+    print(f"🕒 Tweet le plus récent: {scrapers.format_age(newest_seen)}")
     print(f"📡 Posts collectés: {total_collected}")
     print(f"✅ Opportunités qualifiées: {total_qualified}")
     print(f"🆕 Nouvelles opportunités: {total_new}")
