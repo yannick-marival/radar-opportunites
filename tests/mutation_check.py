@@ -109,6 +109,19 @@ MUTATIONS = [
     ("dry-run envoie Telegram", "radar.py",
      "if to_notify and dry_run:", "if False:", "tests/test_dry_run.py"),
 
+    # Réponses illisibles = erreur
+    ("illisible lu comme non", "llm_client.py",
+     "    if not match:\n        return None\n    return match.group(1).lower()",
+     "    if not match:\n        return False\n    return match.group(1).lower()",
+     "tests/test_unreadable_answers.py"),
+    ("FILTER: illisible accepté", "llm_client.py",
+     "            if is_opportunity is None:\n                # Réponse vide",
+     "            if False:\n                # Réponse vide", "tests/test_unreadable_answers.py"),
+    ("QUALIFIER: échec marqué vu", "ai_qualifier.py",
+     '            print(f"  ❌ QUALIFIER échec")\n',
+     '            print(f"  ❌ QUALIFIER échec")\n            seen("error")\n',
+     "tests/test_unreadable_answers.py"),
+
     # Posts déjà vus
     ("vus ignorés", "ai_qualifier.py",
      "if post_id and (database.is_seen(post_id) or database.opportunity_exists(post_id)):",

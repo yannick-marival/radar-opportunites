@@ -87,6 +87,18 @@ FILTER_QUESTION = ("L'auteur de ce post demande-t-il une recommandation d'outil 
                    "(alternative à un outil, outil pour une tâche, outil actuel trop cher) ?")
 
 
+_YES_NO_RE = re.compile(r"^[\W_]*(oui|yes|non|no)\b", re.IGNORECASE)
+
+
+def parse_yes_no(content: Optional[str]) -> Optional[bool]:
+    """« oui »/« yes » -> True, « non »/« no » -> False. Réponse vide, illisible
+    ou autre chose -> None (erreur: le post sera retraité, pas marqué vu)."""
+    match = _YES_NO_RE.match((content or "").strip())
+    if not match:
+        return None
+    return match.group(1).lower() in ("oui", "yes")
+
+
 def filter_messages(post_text: str) -> List[Dict[str, str]]:
     """Messages exacts du FILTER (partagés avec le mode --explain)."""
     prompt = f"""{FILTER_QUESTION}
@@ -394,14 +406,19 @@ class LLMClient:
         for provider in providers:
             response = self._call_openai_compatible(provider, messages)
 
-            if response:
-                answer = response.content.strip().lower().lstrip("*\"' ")
-                is_opportunity = answer.startswith(("oui", "yes"))
-                print(f"  🔍 Filter ({provider.name}/{provider.model}): {'✅ Opportunité' if is_opportunity else '❌ Rejeté'}")
-                return is_opportunity
+            if not response:
+                continue
+            is_opportunity = parse_yes_no(response.content)
+            if is_opportunity is None:
+                # Réponse vide ou ni oui ni non: erreur, jamais un « non »
+                print(f"  ⚠️ Filter ({provider.name}/{provider.model}): réponse illisible "
+                      f"{response.content[:40]!r}, traitée comme une erreur")
+                continue
+            print(f"  🔍 Filter ({provider.name}/{provider.model}): {'✅ Opportunité' if is_opportunity else '❌ Rejeté'}")
+            return is_opportunity
 
-        # Tous les providers ont échoué, FAIL CLOSED
-        print(f"  ❌ Filter échec sur tous les providers, post rejeté")
+        # Tous les providers ont échoué ou répondu de façon illisible: FAIL CLOSED
+        print(f"  ❌ Filter: aucune réponse oui/non exploitable, post retraité au prochain passage")
         return None
 
     def explain_filter(self, post_text: str, verdict: bool) -> Optional[str]:
