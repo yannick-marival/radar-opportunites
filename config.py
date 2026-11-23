@@ -85,10 +85,11 @@ APIFY_ACTORS = {
     "x_twitter": "kaitoeasyapi/twitter-x-data-tweet-scraper-pay-per-result-cheapest"
 }
 
-# Moteurs web interrogés par ddgs pour la collecte X. Wikipédia est exclu:
-# inutile pour des tweets, et avec la région wt-wt il appelle wt.wikipedia.org
-# (domaine inexistant).
-DDG_BACKENDS = os.getenv("DDG_BACKENDS") or "duckduckgo,bing,brave,google,mojeek,yahoo,yandex"
+# Moteurs web interrogés par ddgs pour la collecte X, un par un et DANS CET
+# ORDRE (voir scrapers._ddg_text). Diagnostic du 2026-11-23 sur site:x.com:
+# google et yahoo répondent à chaque fois, yandex et bing souvent;
+# duckduckgo, brave et mojeek échouent presque toujours. Wikipédia est exclu.
+DDG_BACKENDS = os.getenv("DDG_BACKENDS") or "google,yahoo,yandex,bing"
 
 # Limites de collecte (pour économiser les crédits Apify)
 COLLECTION_LIMITS = {

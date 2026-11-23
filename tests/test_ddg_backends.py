@@ -1,5 +1,7 @@
-"""ddgs: Wikipédia exclu, un moteur ou une requête en échec ne fait pas tomber la collecte."""
-import logging
+"""ddgs: un appel par moteur, dans l'ordre configuré; un moteur ou une requête en échec
+ne fait pas tomber la collecte; Wikipédia exclu."""
+import pytest
+from ddgs.exceptions import DDGSException
 
 import config
 import database
@@ -7,10 +9,13 @@ import radar
 import scrapers
 
 TWEET = {"href": "https://x.com/a/status/1861234567890123456", "body": "best tool for invoices?"}
+TWEET2 = {"href": "https://x.com/b/status/1861234567890123999", "body": "need a website built"}
+ENGINES = ["google", "yahoo", "yandex", "bing"]
 
 
 class ScriptedDDGS:
-    """Chaque appel à text() consomme une action: une liste de résultats ou une exception."""
+    """Chaque appel à text() consomme une action: une liste de résultats ou une exception.
+    Actions épuisées = aucun résultat."""
     def __init__(self, actions, calls):
         self.actions, self.calls = actions, calls
 
@@ -22,13 +27,9 @@ class ScriptedDDGS:
 
     def text(self, query, **kwargs):
         self.calls.append(kwargs)
-        action = self.actions.pop(0)
+        action = self.actions.pop(0) if self.actions else DDGSException("No results found.")
         if isinstance(action, Exception):
             raise action
-        if action == "engine_error_then_results":
-            logging.getLogger("ddgs.ddgs").info(
-                "Error in engine %s: %r", "wikipedia", Exception("DNSError wt.wikipedia.org"))
-            return [TWEET]
         return list(action)
 
 
@@ -38,52 +39,71 @@ def _install(monkeypatch, actions):
     return calls
 
 
-def test_wikipedia_excluded_from_backends(monkeypatch):
+def test_one_engine_per_call_in_configured_order_without_wikipedia(monkeypatch):
+    assert config.DDG_BACKENDS.split(",") == ENGINES
     calls = _install(monkeypatch, [[TWEET]])
     scrapers.scrape_x_duckduckgo("best tool for")
-    backends = calls[0]["backend"].split(",")
-    assert "wikipedia" not in backends
-    assert "auto" not in backends and "all" not in backends
-    assert {"duckduckgo", "bing"} <= set(backends)
+    assert [c["backend"] for c in calls] == ENGINES
+    assert "wikipedia" not in config.DDG_BACKENDS and "auto" not in config.DDG_BACKENDS
 
 
-def test_failed_engine_is_logged_and_query_keeps_results(monkeypatch, capsys):
-    _install(monkeypatch, ["engine_error_then_results"])
+def test_fast_failing_engine_does_not_lose_the_others(monkeypatch, capsys):
+    """Ancien bug: ddgs rendait la main au premier moteur en erreur et perdait
+    les résultats de Google/Yahoo -> 0 résultat intermittent."""
+    _install(monkeypatch, [DDGSException("DNSError"), [TWEET]])
     posts = scrapers.scrape_x_duckduckgo("best tool for")
     assert [p["id"] for p in posts] == ["x:1861234567890123456"]
-    assert "moteur en échec (ignoré)" in capsys.readouterr().out
+    assert "moteur en échec (ignoré): google: DDGSException: DNSError" in capsys.readouterr().out
 
 
-def test_query_error_gets_one_retry_then_succeeds(monkeypatch, capsys):
-    from ddgs.exceptions import DDGSException
-    calls = _install(monkeypatch, [DDGSException("DNSError wt.wikipedia.org"), [TWEET]])
-    posts = scrapers.scrape_x_duckduckgo("best tool for")
-    assert len(calls) == 2
-    assert len(posts) == 1
-    assert "nouvel essai unique" in capsys.readouterr().out
+def test_results_of_all_engines_are_merged_and_deduplicated(monkeypatch):
+    _install(monkeypatch, [[TWEET], [TWEET, TWEET2], [], [TWEET2]])
+    posts = scrapers.scrape_x_duckduckgo("need a website built")
+    assert [p["id"] for p in posts] == ["x:1861234567890123456", "x:1861234567890123999"]
 
 
-def test_query_error_twice_is_abandoned_with_clear_log(monkeypatch, capsys):
-    from ddgs.exceptions import DDGSException
-    calls = _install(monkeypatch, [DDGSException("boom"), DDGSException("boom"), [TWEET]])
-    assert scrapers.scrape_x_duckduckgo("best tool for") == []
-    assert len(calls) == 2
-    assert "requête abandonnée après un nouvel essai" in capsys.readouterr().out
-
-
-def test_no_results_is_not_retried(monkeypatch):
-    from ddgs.exceptions import DDGSException
-    calls = _install(monkeypatch, [DDGSException("No results found."), [TWEET]])
-    assert scrapers.scrape_x_duckduckgo("best tool for") == []
+def test_stops_once_thirty_results_collected(monkeypatch):
+    many = [{"href": f"https://x.com/u/status/{1861234567890000000 + i}", "body": "b"} for i in range(30)]
+    calls = _install(monkeypatch, [many, [TWEET2]])
+    assert len(scrapers.scrape_x_duckduckgo("q")) == 30
     assert len(calls) == 1
 
 
+def test_all_engines_in_error_gets_one_retry_then_succeeds(monkeypatch, capsys):
+    calls = _install(monkeypatch, [DDGSException("boom")] * 4 + [[TWEET]])
+    posts = scrapers.scrape_x_duckduckgo("best tool for")
+    assert len(posts) == 1
+    assert len(calls) == 8
+    assert "nouvel essai unique" in capsys.readouterr().out
+
+
+def test_all_engines_in_error_twice_is_abandoned_with_clear_log(monkeypatch, capsys):
+    calls = _install(monkeypatch, [DDGSException("boom")] * 8 + [[TWEET]])
+    assert scrapers.scrape_x_duckduckgo("best tool for") == []
+    assert len(calls) == 8
+    assert "requête abandonnée après un nouvel essai" in capsys.readouterr().out
+
+
+def test_no_results_is_not_retried(monkeypatch, capsys):
+    calls = _install(monkeypatch, [DDGSException("No results found.")] * 4 + [[TWEET]])
+    assert scrapers.scrape_x_duckduckgo("best tool for") == []
+    assert len(calls) == 4
+    assert "moteur en échec" not in capsys.readouterr().out
+
+
 def test_one_failing_query_does_not_stop_the_others(monkeypatch):
-    from ddgs.exceptions import DDGSException
-    _install(monkeypatch, [DDGSException("x"), DDGSException("x"), [TWEET]])
+    _install(monkeypatch, [DDGSException("x")] * 8 + [[TWEET]])
     queries = radar.build_query_list()[:2]
     posts = radar.collect_queries(queries)
     assert [p["id"] for p in posts] == ["x:1861234567890123456"]
+
+
+@pytest.mark.parametrize("keyword", ["too expensive", "looking for a video editor", "need a website built"])
+def test_query_is_site_x_without_quotes(monkeypatch, keyword):
+    seen = []
+    monkeypatch.setattr(scrapers, "_ddg_text", lambda q: seen.append(q) or [])
+    scrapers.scrape_x_duckduckgo(keyword)
+    assert seen == [f"site:x.com {keyword}"]
 
 
 def test_rotation_index_from_older_longer_list_is_normalised(monkeypatch, capsys):

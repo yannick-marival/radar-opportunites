@@ -37,7 +37,7 @@ cp .env.example .env
 
 **Optionnel :**
 - `FILTER_PROVIDERS`, `QUALIFIER_PROVIDERS`, `AUDITOR_PROVIDERS` : vides = modèles par défaut ci-dessus
-- `DDG_BACKENDS` : moteurs interrogés par ddgs (défaut sans Wikipédia : `duckduckgo,bing,brave,google,mojeek,yahoo,yandex`)
+- `DDG_BACKENDS` : moteurs interrogés par ddgs, **un par un et dans cet ordre**, résultats fusionnés (défaut : `google,yahoo,yandex,bing`). Un seul appel multi-moteurs perdait les résultats de Google dès qu'un moteur rapide échouait (0 résultat intermittent sur les requêtes anglaises).
 - `APIFY_TOKEN` (ou `APIFY_API_TOKEN`) : sans token, les sources Apify sont sautées et c'est écrit dans les logs
 - `ENABLED_PLATFORMS=x` : plateformes actives (`x`, `tiktok`, `instagram`)
 - `MIN_SCORE=5` : score minimum pour une alerte Telegram (et pour l'AUDITOR)

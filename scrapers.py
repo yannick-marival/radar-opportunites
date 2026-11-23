@@ -2,7 +2,6 @@
 Collecte multi-plateformes résiliente (TikTok, Instagram, X/Twitter).
 Utilise Apify et DuckDuckGo avec gestion d'erreurs isolée par plateforme.
 """
-import logging
 import re
 import time
 from datetime import datetime, timedelta, timezone
@@ -305,64 +304,61 @@ def scrape_x_apify(query: str) -> List[Dict[str, Any]]:
         raise ScraperError(f"Erreur X (Apify): {str(e)}")
 
 
-class _EngineErrors(logging.Handler):
-    """Récupère les erreurs par moteur que ddgs journalise sans les propager."""
-    def __init__(self):
-        super().__init__(level=logging.INFO)
-        self.errors = []
-
-    def emit(self, record):
-        if record.getMessage().startswith("Error in engine"):
-            self.errors.append(record.getMessage()[:160])
-
-
 _NO_RESULTS = "No results found."
 
 
+def _ddg_engines() -> List[str]:
+    return [e.strip() for e in config.DDG_BACKENDS.split(",") if e.strip()]
+
+
 def _ddg_text(ddgs_query: str) -> List[Dict[str, Any]]:
-    """Recherche ddgs sur les moteurs web de config.DDG_BACKENDS (sans Wikipédia).
+    """Recherche ddgs moteur par moteur, dans l'ordre de config.DDG_BACKENDS.
 
-    - Un moteur en échec ne fait pas tomber la requête: ddgs garde les
-      résultats des autres; chaque échec de moteur est affiché.
-    - Si la requête entière échoue (aucun moteur n'a répondu), UN seul
-      nouvel essai, puis on renvoie [] avec un log clair.
-    - « No results found. » sans erreur de moteur = 0 résultat, pas d'essai.
+    Pourquoi un appel par moteur: avec plusieurs moteurs dans un même appel,
+    ddgs les mélange (l'ordre configuré est ignoré), en lance 4 en parallèle et
+    rend la main dès qu'un moteur lève une erreur: un moteur qui échoue vite
+    (duckduckgo, brave, mojeek...) fait perdre les résultats de Google ou Yahoo.
+    D'où les 0 résultats intermittents sur les requêtes anglaises.
+
+    - Résultats fusionnés (dédoublonnés par URL) jusqu'à 30.
+    - Un moteur en échec est affiché et ignoré; « No results found. » = 0, sans log.
+    - Si TOUS les moteurs sont en erreur, UN seul nouvel essai, puis [] avec un log clair.
     """
-    ddgs_logger = logging.getLogger("ddgs.ddgs")
+    engines = _ddg_engines()
+    limit = config.COLLECTION_LIMITS["duckduckgo"]
     for attempt in (1, 2):
-        handler = _EngineErrors()
-        previous_level = ddgs_logger.level
-        ddgs_logger.addHandler(handler)
-        ddgs_logger.setLevel(logging.INFO)
-        try:
-            with DDGS() as ddgs:
-                results = list(ddgs.text(
-                    ddgs_query,
-                    region="wt-wt",
-                    safesearch="off",
-                    timelimit="w",  # 7 derniers jours
-                    max_results=config.COLLECTION_LIMITS["duckduckgo"],
-                    backend=config.DDG_BACKENDS,
-                ))
-            error = None
-        except Exception as e:
-            results, error = [], e
-        finally:
-            ddgs_logger.removeHandler(handler)
-            ddgs_logger.setLevel(previous_level)
+        merged: Dict[str, Dict[str, Any]] = {}
+        errors = []
+        for engine in engines:
+            try:
+                with DDGS() as ddgs:
+                    rows = list(ddgs.text(
+                        ddgs_query,
+                        region="wt-wt",
+                        safesearch="off",
+                        timelimit="w",  # 7 derniers jours
+                        max_results=limit,
+                        backend=engine,
+                    ))
+            except Exception as e:
+                if str(e) != _NO_RESULTS:
+                    errors.append(f"{engine}: {type(e).__name__}: {str(e)[:120]}")
+                continue
+            for row in rows:
+                merged.setdefault(row.get("href") or repr(row), row)
+            if len(merged) >= limit:
+                break
 
-        for message in handler.errors:
+        for message in errors:
             print(f"    ⚠️ ddgs, moteur en échec (ignoré): {message}")
 
-        if error is None:
-            return results
-        if str(error) == _NO_RESULTS and not handler.errors:
-            return []
+        if merged or len(errors) < len(engines):
+            return list(merged.values())[:limit]
         if attempt == 1:
-            print(f"    ⚠️ ddgs: requête en échec ({type(error).__name__}: {str(error)[:120]}), nouvel essai unique...")
+            print("    ⚠️ ddgs: requête en échec sur tous les moteurs, nouvel essai unique...")
         else:
-            print(f"    ❌ ddgs: requête abandonnée après un nouvel essai "
-                  f"({type(error).__name__}: {str(error)[:120]}), on passe à la suite")
+            print("    ❌ ddgs: requête abandonnée après un nouvel essai "
+                  "(tous les moteurs en échec), on passe à la suite")
     return []
 
 
