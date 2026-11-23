@@ -2,6 +2,7 @@
 Collecte multi-plateformes résiliente (TikTok, Instagram, X/Twitter).
 Utilise Apify et DuckDuckGo avec gestion d'erreurs isolée par plateforme.
 """
+import re
 import time
 from typing import List, Dict, Any, Optional
 from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
@@ -23,6 +24,16 @@ class ScraperError(Exception):
 class RatelimitException(Exception):
     """Exception pour rate limiting DuckDuckGo."""
     pass
+
+
+# Numéro de tweet dans une URL x.com / twitter.com: .../status/1234567890
+_X_STATUS_RE = re.compile(r"/status(?:es)?/(\d+)")
+
+
+def x_external_id(url: str) -> Optional[str]:
+    """Identifiant X stable « x:<numéro /status/> », ou None si l'URL n'en a pas."""
+    match = _X_STATUS_RE.search(url or "")
+    return f"x:{match.group(1)}" if match else None
 
 
 def _safe_get(data: dict, *keys, default=""):
@@ -224,19 +235,25 @@ def scrape_x_apify(query: str) -> List[Dict[str, Any]]:
         run = client.actor(config.APIFY_ACTORS["x_twitter"]).call(run_input=run_input)
 
         results = []
+        skipped = 0
         for item in client.dataset(run["defaultDatasetId"]).iterate_items():
+            url = _safe_get(item, "url", default="")
+            external_id = x_external_id(url)
+            if not external_id:
+                skipped += 1  # pas de numéro /status/: résultat ignoré
+                continue
             results.append({
-                "id": f"x_{item.get('id', '')}",
+                "id": external_id,
                 "platform": "X",
                 "text": _safe_get(item, "text", default=""),
                 "author": _safe_get(item, "author", "userName", default="unknown"),
-                "url": _safe_get(item, "url", default=""),
+                "url": url,
                 "created_at": _safe_get(item, "createdAt", default=""),
                 "comments": item.get("replyCount", 0),
                 "raw_data": item
             })
 
-        print(f"  ✅ X (Apify): {len(results)} résultats collectés")
+        print(f"  ✅ X (Apify): {len(results)} résultats collectés ({skipped} sans /status/ ignorés)")
         return results
 
     except Exception as e:
@@ -263,13 +280,18 @@ def scrape_x_duckduckgo(query: str) -> List[Dict[str, Any]]:
             ))
 
         results = []
-        for idx, item in enumerate(search_results):
-            # Extrait l'URL du tweet et génère un ID basique
+        skipped = 0
+        for item in search_results:
+            # Identifiant tiré du numéro /status/ de l'URL; sinon on ignore
+            # (profil, recherche, hashtag... ne sont pas des tweets)
             url = item.get("href", "")
-            tweet_id = url.split("/")[-1] if "/status/" in url else f"ddg_{idx}"
+            external_id = x_external_id(url)
+            if not external_id:
+                skipped += 1
+                continue
 
             results.append({
-                "id": f"x_{tweet_id}",
+                "id": external_id,
                 "platform": "X",
                 "text": item.get("body", ""),
                 "author": "unknown",  # DuckDuckGo ne fournit pas l'auteur
@@ -279,7 +301,7 @@ def scrape_x_duckduckgo(query: str) -> List[Dict[str, Any]]:
                 "raw_data": item
             })
 
-        print(f"  ✅ X (DuckDuckGo): {len(results)} résultats collectés")
+        print(f"  ✅ X (DuckDuckGo): {len(results)} tweets retenus ({skipped} sans /status/ ignorés)")
         return results
 
     except Exception as e:
