@@ -33,7 +33,7 @@ MUTATIONS = [
      '"FILTER": "groq:openai/gpt-oss-20b"', '"FILTER": "groq:llama-3.1-8b-instant"',
      "tests/test_llm_client.py"),
     ("ancien AUDITOR", "llm_client.py",
-     '"AUDITOR": "groq:qwen/qwen3.6-27b"', '"AUDITOR": ""', "tests/test_llm_client.py"),
+     '"AUDITOR": "groq:qwen/qwen3.8-27b"', '"AUDITOR": ""', "tests/test_llm_client.py"),
     ("<think> non retiré", "llm_client.py",
      'return re.sub(r"<think>.*?</think>", "", content or "", flags=re.S).strip()',
      'return (content or "").strip()', "tests/test_llm_client.py"),

@@ -27,7 +27,7 @@ def test_default_providers():
     assert got == {
         "filter": [("groq", "openai/gpt-oss-20b")],
         "qualifier": [("gemini", "gemini-2.5-flash")],
-        "auditor": [("groq", "qwen/qwen3.6-27b")],
+        "auditor": [("groq", "qwen/qwen3.8-27b")],
     }
 
 

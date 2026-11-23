@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 DEFAULT_PROVIDERS = {
     "FILTER": "groq:openai/gpt-oss-20b",
     "QUALIFIER": "gemini:gemini-2.5-flash",
-    "AUDITOR": "groq:qwen/qwen3.6-27b",
+    "AUDITOR": "groq:qwen/qwen3.8-27b",
 }
 
 
