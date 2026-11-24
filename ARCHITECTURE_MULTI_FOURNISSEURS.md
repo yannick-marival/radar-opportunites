@@ -2,14 +2,15 @@
 
 ## Vue d'ensemble
 
-Chaque post X jamais vu passe par une cascade à 3 rôles :
+Chaque post jamais vu (X, Reddit ou Hacker News) passe par une cascade à 3 rôles :
 
 ```
-📥 POST X (jamais vu, texte ≥ 15 caractères)
+📥 POST X (ddgs) / Reddit (Actor Apify, /new/, mots-clés) / HN (Algolia)
+     (jamais vu, texte ≥ 15 caractères, 1500 au maximum)
      ↓
 🔍 FILTER     groq:openai/gpt-oss-20b     oui / non : demande d'outil ou de prestation ?
      ↓ oui
-🤖 QUALIFIER  gemini:gemini-2.5-flash     JSON validé strictement (schéma imposé)
+🤖 QUALIFIER  groq:openai/gpt-oss-120b    JSON validé strictement (schéma imposé)
      ↓ is_opportunity et score ≥ 5
 👁️ AUDITOR    groq:qwen/qwen3.8-27b       second score, seulement si score ≥ MIN_SCORE
      ↓
@@ -30,11 +31,14 @@ Modèles vérifiés auprès des API le 2026-11-23 (Groq liste `openai/gpt-oss-20
 - **Sortie** : `oui` / `non`
 
 ### 2. QUALIFIER : qualification
-- **Défaut** : `gemini:gemini-2.5-flash`, via le SDK `google-genai` (`genai.Client`) avec `system_instruction` et `response_schema` = modèle pydantic `Qualification`.
+- **Défaut** : `groq:openai/gpt-oss-120b` (`response_format` = `json_object`), depuis que le compte Gemini est en 402. `gemini:gemini-2.5-flash` reste utilisable via `QUALIFIER_PROVIDERS`, par le SDK `google-genai` (`genai.Client`) avec `system_instruction` et `response_schema` = modèle pydantic `Qualification`.
 - **Validation stricte** pour tous les fournisseurs (aucune conversion de type : un score `"7"` en chaîne est refusé). Une réponse invalide a droit à **un seul nouvel essai**, puis on passe au fournisseur suivant de la liste.
-- **Champs** : `is_opportunity` (bool), `score` (entier 1-10), `niche`, `monetization_type` (exactement « Recommandation d'outil » ou « Prestation »), `estimated_value` (commission plausible, ou fourchette de prix pour une prestation), `summary` (français), `suggested_reply` (langue du post, sans lien : 1 ou 2 outils, ou offre d'aide sur une prestation du profil `USER_PROFILE` ; monteur vidéo, designer ou rédacteur → recommandation d'outil), `dm_closing_script` (message privé : comparatif d'outils, ou proposition d'en discuter avec délai et budget).
+- **Champs** : `is_opportunity` (bool), `score` (entier 1-10), `niche` (`automation_ai` ou `b2b_growth`), `monetization_type` (exactement « Recommandation d'outil » ou « Prestation »), `estimated_value` (commission plausible, ou fourchette de prix pour une prestation), `summary` (français), `suggested_reply` (langue du post, sans lien : 1 ou 2 outils, ou offre d'aide sur une prestation du profil `USER_PROFILE` ; monteur vidéo, designer ou rédacteur → recommandation d'outil), `dm_closing_script` (message privé : comparatif d'outils, ou proposition d'en discuter avec délai et budget).
 
-- **Contrôle d'honnêteté** (validateur de `Qualification`) : `suggested_reply` et `dm_closing_script` refusés s'ils contiennent « years of experience », « années d'expérience », « notre équipe », « our team » ou « agence », ou, pour une recommandation d'outil, une offre de service. Le refus compte comme une réponse hors schéma.
+- **Contrôle d'honnêteté** (validateur de `Qualification`) : `suggested_reply` et `dm_closing_script` refusés s'ils contiennent « years of experience », « années d'expérience », « notre équipe », « our team » ou « agence », du Markdown (`**` ou ` ``` `), ou, pour une recommandation d'outil, une offre de service. Le refus compte comme une réponse hors schéma.
+- **Langue et format** (prompt) : `suggested_reply` et `dm_closing_script` impérativement dans la langue du post, en texte brut (aucun Markdown).
+
+- **Priorité** (prompt) : problème métier concret, budget ou recherche de prestataire ; vendeurs, agences et autopromotion rejetés. Demandes `b2b_growth` (leads, cold email, CRM) hors profil : recommandation d'outil (HubSpot, Apollo, Clay, Instantly, lemlist), sauf automatisation ou intégration technique (« Prestation »).
 
 ### 3. AUDITOR : second avis
 - **Défaut** : `groq:qwen/qwen3.8-27b` (famille différente du QUALIFIER)
@@ -49,11 +53,11 @@ Modèles vérifiés auprès des API le 2026-11-23 (Groq liste `openai/gpt-oss-20
 ```bash
 # Vides ou absents = valeurs par défaut ci-dessus
 FILTER_PROVIDERS=groq:openai/gpt-oss-20b
-QUALIFIER_PROVIDERS=gemini:gemini-2.5-flash
+QUALIFIER_PROVIDERS=groq:openai/gpt-oss-120b
 AUDITOR_PROVIDERS=groq:qwen/qwen3.8-27b
 
 GROQ_API_KEY=...
-GEMINI_API_KEY=...
+GEMINI_API_KEY=...       # seulement si un rôle utilise gemini:...
 DEEPSEEK_API_KEY=...      # seulement si un rôle utilise deepseek:deepseek-chat
 
 MAX_COST_PER_RUN=1.0
@@ -82,7 +86,7 @@ Chaque appel est compté avec les tokens réels renvoyés par l'API et les prix 
 | Modèle | Entrée | Sortie |
 |---|---|---|
 | `groq:openai/gpt-oss-20b` | 0,075 | 0,30 |
-| `groq:openai/gpt-oss-120b` (QUALIFIER de repli tant que Gemini est en 402) | 0,15 | 0,60 |
+| `groq:openai/gpt-oss-120b` (QUALIFIER par défaut) | 0,15 | 0,60 |
 | `groq:qwen/qwen3.8-27b` (preview chez Groq) | 0,80 | 4,00 |
 | `gemini:gemini-2.5-flash` (compté même sur l'offre gratuite) | 0,30 | 2,50 |
 
@@ -107,7 +111,7 @@ Envoyé aux fournisseurs : le texte du post, la plateforme (X) et la niche. **Ja
   🔍 Requête: 'alternative to'
   ✅ X (DuckDuckGo): 15 résultats, 11 tweets retenus (4 sans /status/ ignorés), plus récent: il y a 2 h 10 min (...)
   🔍 Filter (groq/openai/gpt-oss-20b): ✅ Opportunité
-  🤖 Qualifier (gemini/gemini-2.5-flash): Score 8/10
+  🤖 Qualifier (groq/openai/gpt-oss-120b): Score 8/10
   👁️ Auditor (groq/qwen/qwen3.8-27b): 8/10 (confiance: high)
 ...
 🦆 Résultats DuckDuckGo: 90 (sur 6 requête(s))

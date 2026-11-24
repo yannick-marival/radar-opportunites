@@ -206,7 +206,7 @@ def test_existing_database_gets_reason_columns(isolated):
 # --- 5 et 6. Rotation: Shopify retiré, requêtes prioritaires -----------------
 def test_shopify_queries_removed():
     keywords = [q["keyword"].lower() for q in radar.build_query_list()]
-    assert len(keywords) == 24
+    assert len(keywords) == 33
     assert not [k for k in keywords if "shopify" in k]
     assert "Shopify" not in llm_client.FILTER_SYSTEM and "Shopify" not in llm_client.FILTER_QUESTION
 

@@ -22,7 +22,7 @@ def print_header():
     print("""
 ╔══════════════════════════════════════════════════════╗
 ║  🎯 RADAR D'OPPORTUNITÉS COMMERCIALES               ║
-║     X (TikTok/Instagram: voir ENABLED_PLATFORMS)    ║
+║  X, Reddit, Hacker News (voir ENABLED_PLATFORMS)     ║
 ╚══════════════════════════════════════════════════════╝
 """)
 
@@ -59,6 +59,8 @@ def apify_sources_skipped() -> list:
     skipped = [p for p in ("tiktok", "instagram") if config.platform_enabled(p)]
     if config.platform_enabled("x") and config.USE_APIFY_X:
         skipped.append("x (Apify, remplacé par DuckDuckGo)")
+    if config.platform_enabled("reddit"):
+        skipped.append("reddit")
     return skipped
 
 
@@ -79,7 +81,7 @@ QUERY_STATS: dict = {}
 
 
 def _query_stat(keyword: str) -> dict:
-    return QUERY_STATS.setdefault(keyword, {"ddg": 0, "tweets": 0, "filter": 0,
+    return QUERY_STATS.setdefault(keyword, {"ddg": 0, "tweets": 0, "reddit": 0, "hn": 0, "filter": 0,
                                             "qualified": 0, "review": 0, "alerts": 0,
                                             "cost": 0.0})
 
@@ -87,10 +89,11 @@ def _query_stat(keyword: str) -> dict:
 def print_query_report():
     if not QUERY_STATS:
         return
-    print(f"\n📊 PAR REQUÊTE (résultats DDG / tweets retenus / passés au FILTER / qualifiés / "
-          f"à vérifier / alertes / coût)")
+    print(f"\n📊 PAR REQUÊTE (résultats DDG / tweets retenus / posts Reddit / posts HN / "
+          f"passés au FILTER / qualifiés / à vérifier / alertes / coût)")
     for keyword, s in QUERY_STATS.items():
-        print(f"   '{keyword}': {s['ddg']} / {s['tweets']} / {s['filter']} / {s['qualified']} / "
+        print(f"   '{keyword}': {s['ddg']} / {s['tweets']} / {s['reddit']} / {s['hn']} / "
+              f"{s['filter']} / {s['qualified']} / "
               f"{s['review']} / {s['alerts']} / ${s['cost']:.6f}")
 
 
@@ -160,6 +163,19 @@ def collect_queries(queries: list) -> list:
                 except Exception as e:
                     print(f"    ⚠️ X échec: {str(e)[:80]}")
 
+            # Hacker News (API Algolia): même requête, même rotation; une
+            # source en échec n'arrête pas les autres
+            if config.platform_enabled("hn"):
+                try:
+                    found = scrapers.scrape_hackernews(keyword)
+                except Exception as e:
+                    print(f"    ⚠️ hn échec: {str(e)[:80]}")
+                    found = []
+                for post in found:
+                    post["query"] = keyword
+                raw_posts.extend(found)
+                _query_stat(keyword)["hn"] += len(found)
+
         elif (query_item["type"] == "instagram_hashtags" and config.platform_enabled("instagram")
               and has_apify):
             # Instagram: une seule requête par niche avec tous les hashtags
@@ -169,6 +185,25 @@ def collect_queries(queries: list) -> list:
                 raw_posts.extend(scrapers.scrape_instagram(hashtags))
             except Exception as e:
                 print(f"    ⚠️ Instagram échec: {str(e)[:80]}")
+
+    # Reddit (Apify): UN seul run par niche présente dans les requêtes
+    # sélectionnées, sur les subreddits de la niche et avec TOUS ses mots-clés
+    # (les listes /new/ ne dépendent pas de la requête); chaque post garde le
+    # mot-clé qu'il contient comme requête d'origine.
+    niches = []
+    for q in queries:
+        if q["type"] == "keyword" and q.get("niche_name") in config.NICHES and q["niche_name"] not in niches:
+            niches.append(q["niche_name"])
+    for niche in niches if config.platform_enabled("reddit") else []:
+        niche_config = config.NICHES[niche]
+        try:
+            found = scrapers.scrape_reddit_apify(niche_config["keywords"], niche_config["subreddits"])
+        except Exception as e:
+            print(f"    ⚠️ reddit échec: {str(e)[:80]}")
+            found = []
+        for post in found:
+            _query_stat(post["query"])["reddit"] += 1
+        raw_posts.extend(found)
     return raw_posts
 
 
@@ -252,7 +287,7 @@ def _run_explain():
 
     counts = {"oui": 0, "non": 0, "erreur": 0, "ignoré": 0}
     for idx, post in enumerate(posts, 1):
-        age = scrapers.format_age(scrapers.tweet_datetime(post["id"]))
+        age = f"{post.get('platform', '?')} · {scrapers.format_age(scrapers.post_datetime(post))}"
         excerpt = sanitize_for_display(post.get("text", ""))[:200]
         text = post.get("text") or ""
         if len(text.strip()) < 15:
@@ -509,6 +544,9 @@ def _run_radar(dry_run: bool):
     print(f"🦆 Résultats DuckDuckGo: {scrapers.RUN_STATS['ddg_results']} "
           f"(sur {scrapers.RUN_STATS['ddg_queries']} requête(s))")
     print(f"🕒 Tweet le plus récent: {scrapers.format_age(newest_seen)}")
+    if config.platform_enabled("reddit") or config.platform_enabled("hn"):
+        print(f"👽 Posts Reddit: {scrapers.RUN_STATS['reddit_posts']} · "
+              f"🟧 Posts Hacker News: {scrapers.RUN_STATS['hn_posts']}")
     print(f"📡 Posts collectés: {total_collected}")
     print(f"✅ Opportunités qualifiées: {total_qualified}")
     print(f"🆕 Nouvelles opportunités: {total_new}")

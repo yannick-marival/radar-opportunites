@@ -6,49 +6,44 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# Deux niches, requêtes simples en français et en anglais.
-NICHE_NAME = "Demande de recommandation d'outil"
-SERVICE_NICHE_NAME = "Demande de prestation"
+# Deux niches. Chaque niche a ses subreddits (lus en /new/ par l'Actor Reddit)
+# et des mots-clés courts (1 à 2 mots), utilisés:
+# - comme requêtes de la rotation pour X (ddgs) et Hacker News (Algolia);
+# - comme filterKeywords de l'Actor Reddit puis comme pré-filtre local
+#   (insensible à la casse, au début d'un mot: « api » trouve « APIs » mais pas
+#   « capital »). Un seul mot-clé suffit; le FILTER puis le QUALIFIER jugent
+#   l'intention réelle.
+AUTOMATION_NICHE = "automation_ai"
+GROWTH_NICHE = "b2b_growth"
 NICHES = {
-    NICHE_NAME: {
+    AUTOMATION_NICHE: {
+        "label": "Automatisation IA & Scraping",
+        "subreddits": ["n8n", "Make", "zapier", "automation", "webscraping", "AI_Agents", "nocode"],
         "keywords": [
-            "alternative à",
-            "alternative to",
-            "quel logiciel pour",
-            "quel outil pour",
-            "best tool for",
-            "looking for a tool to",
-            "trop cher",
-            "too expensive",
+            "automate", "automation", "workflow", "scraper", "scraping", "api", "webhook",
+            "ai agent", "n8n", "make", "zapier", "integration", "hire", "freelance",
+            "consultant", "help with", "looking for",
         ],
         # Utilisé seulement si Instagram est réactivé (ENABLED_PLATFORMS)
-        "instagram_hashtags": ["saastools", "aitools", "productivitytools", "softwarerecommendation"]
+        "instagram_hashtags": ["aiautomation", "nocode", "webscraping"],
     },
-    # Prestataires, freelances, dépannages urgents, créations sur mesure
-    # (montage vidéo, site web, automatisation IA). Shopify retiré: hors profil.
-    SERVICE_NICHE_NAME: {
+    GROWTH_NICHE: {
+        "label": "Acquisition B2B & Lead Gen",
+        "subreddits": ["SaaS", "Entrepreneur", "smallbusiness", "sales", "leadgeneration", "coldemail", "agency"],
         "keywords": [
-            "cherche un monteur vidéo",
-            "looking for a video editor",
-            "besoin d'un site web",
-            "need a website built",
-            "besoin d'aide urgent site",
-            "urgent help with my website",
-            "cherche un freelance",
-            "looking for a freelancer",
-            "automatiser avec l'IA",
-            "need someone to automate",
-            # Profil (voir USER_PROFILE)
-            "need help with python script",
-            "need a zapier automation",
-            "need a scraper",
-            "stripe integration help",
-            "cherche un développeur python",
-            "besoin d'une automatisation",
+            "lead gen", "leads", "outreach", "cold email", "clients", "crm", "hubspot", "apollo",
+            "clay", "deliverability", "agency", "looking for", "recommend", "alternative",
+            "budget", "pay for",
         ],
-        "instagram_hashtags": ["needavideoeditor", "webdesignneeded", "aiautomation"]
+        "instagram_hashtags": ["leadgeneration", "coldemail", "b2bsales"],
     },
 }
+
+
+def niche_label(niche: str) -> str:
+    """Libellé lisible d'une niche (« automation_ai » -> « Automatisation IA & Scraping »)."""
+    return NICHES.get(niche, {}).get("label", niche)
+
 
 # Profil du freelance pour qui les brouillons sont écrits. Une demande de
 # prestation DANS ce profil -> « Prestation »; monteur vidéo, designer ou
@@ -82,14 +77,19 @@ AUDIT_MIN_SCORE = int(os.getenv("AUDIT_MIN_SCORE") or "5")
 AUDIT_MAX_GAP = int(os.getenv("AUDIT_MAX_GAP") or "4")
 REVIEW_STATUS = "À vérifier"
 
-# Plateformes actives (séparées par des virgules): x, tiktok, instagram.
-# Par défaut X uniquement. Le code TikTok/Instagram est conservé: pour le
-# réactiver, ENABLED_PLATFORMS=x,tiktok,instagram.
-ENABLED_PLATFORMS = {
-    p.strip().lower()
-    for p in (os.getenv("ENABLED_PLATFORMS") or "x").split(",")
-    if p.strip()
-}
+# Plateformes actives (séparées par des virgules): x, reddit, hn, tiktok, instagram.
+# Par défaut X, Reddit (flux RSS publics) et Hacker News (API Algolia), sans clé.
+# Le code TikTok/Instagram (Apify) est conservé: pour le réactiver, ajouter
+# tiktok,instagram à ENABLED_PLATFORMS.
+DEFAULT_PLATFORMS = "x,reddit,hn"
+
+
+def parse_platforms(value) -> set:
+    """« x, Reddit » -> {"x", "reddit"}; vide ou absent -> DEFAULT_PLATFORMS."""
+    return {p.strip().lower() for p in (value or DEFAULT_PLATFORMS).split(",") if p.strip()}
+
+
+ENABLED_PLATFORMS = parse_platforms(os.getenv("ENABLED_PLATFORMS"))
 
 
 def platform_enabled(platform: str) -> bool:
@@ -113,12 +113,27 @@ DDG_BACKENDS = os.getenv("DDG_BACKENDS") or "yahoo,duckduckgo,brave,startpage,mo
 DDG_EMPTY_RETRIES = int(os.getenv("DDG_EMPTY_RETRIES") or "2")
 DDG_RETRY_PAUSE = float(os.getenv("DDG_RETRY_PAUSE") or "5")
 
+# Reddit via Apify (la recherche et les flux RSS anonymes de Reddit renvoient
+# 404/429 depuis ce poste, constaté le 2026-11-24). Listes /r/<sub>/new/ des
+# subreddits de chaque niche (NICHES), un run par niche et par passage.
+APIFY_REDDIT_ACTOR_ID = os.getenv("APIFY_REDDIT_ACTOR_ID") or "prodiger/reddit-scraper"
+# Garde-fous de coût et de durée d'un run Reddit (Actor payé au post)
+APIFY_REDDIT_MAX_CHARGE_USD = float(os.getenv("APIFY_REDDIT_MAX_CHARGE_USD") or "0.25")
+APIFY_REDDIT_TIMEOUT_SECS = int(os.getenv("APIFY_REDDIT_TIMEOUT_SECS") or "180")
+# User-Agent explicite et générique (Hacker News)
+HTTP_USER_AGENT = "radar-opportunites/1.0 (personal lead research script)"
+HTTP_TIMEOUT = 15  # secondes, Hacker News
+# Texte d'un post Reddit ou Hacker News envoyé au FILTER, en caractères
+MAX_POST_CHARS = 1500
+
 # Limites de collecte (pour économiser les crédits Apify)
 COLLECTION_LIMITS = {
     "tiktok": 10,  # 10 résultats récents par requête
     "instagram": 15,  # 15 posts par hashtag
     "x_twitter": 20,  # 20 tweets récents
-    "duckduckgo": 30  # 30 résultats de recherche par requête
+    "duckduckgo": 30,  # 30 résultats de recherche par requête
+    "reddit": 20,  # 20 nouveaux posts par subreddit (maxPostsPerSource)
+    "hn": 30,  # 30 Ask HN ou commentaires par requête
 }
 
 # Database

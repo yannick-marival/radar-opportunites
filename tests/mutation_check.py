@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -21,11 +22,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MUTATIONS = [
     # google-genai, validation stricte, un seul nouvel essai, modèles par défaut
     ("pas de nouvel essai", "llm_client.py",
-     "for attempt in (1, 2):", "for attempt in (1,):", "tests/test_llm_client.py"),
+     "            # nouvel essai, puis on passe au fournisseur suivant.\n            for attempt in (1, 2):",
+     "            # nouvel essai, puis on passe au fournisseur suivant.\n            for attempt in (1,):",
+     "tests/test_llm_client.py"),
     ("deux nouveaux essais", "llm_client.py",
-     "for attempt in (1, 2):", "for attempt in (1, 2, 3):", "tests/test_llm_client.py"),
+     "            # nouvel essai, puis on passe au fournisseur suivant.\n            for attempt in (1, 2):",
+     "            # nouvel essai, puis on passe au fournisseur suivant.\n            for attempt in (1, 2, 3):",
+     "tests/test_llm_client.py"),
     ("validation non stricte", "llm_client.py",
-     "model_config = ConfigDict(strict=True)", "model_config = ConfigDict(strict=False)",
+     '    un score "7" en chaîne est refusé)."""\n    model_config = ConfigDict(strict=True)',
+     '    un score "7" en chaîne est refusé)."""\n    model_config = ConfigDict(strict=False)',
      "tests/test_llm_client.py"),
     ("sans response_schema", "llm_client.py",
      "response_schema=Qualification\n", "response_schema=None\n", "tests/test_llm_client.py"),
@@ -64,8 +70,10 @@ MUTATIONS = [
     ("TikTok toujours actif", "radar.py",
      'if config.platform_enabled("tiktok") and has_apify:', "if True:", "tests/test_platforms.py"),
     ("défaut toutes plateformes", "config.py",
-     '(os.getenv("ENABLED_PLATFORMS") or "x")', '(os.getenv("ENABLED_PLATFORMS") or "x,tiktok,instagram")',
+     'DEFAULT_PLATFORMS = "x,reddit,hn"', 'DEFAULT_PLATFORMS = "x,reddit,hn,tiktok,instagram"',
      "tests/test_platforms.py"),
+    ("défaut X seul (sans Reddit ni HN)", "config.py",
+     'DEFAULT_PLATFORMS = "x,reddit,hn"', 'DEFAULT_PLATFORMS = "x"', "tests/test_platforms.py"),
 
     # Sans token Apify
     ("Instagram sans token", "radar.py",
@@ -82,16 +90,22 @@ MUTATIONS = [
      "tests/test_apify_absent.py"),
 
     # Niche unique et prompt
-    ("requête manquante", "config.py",
-     '            "trop cher",\n', "", "tests/test_niche.py"),
+    ("mot-clé automation_ai manquant", "config.py",
+     '"ai agent", "n8n", "make", "zapier",', '"ai agent", "n8n", "zapier",', "tests/test_niche.py"),
+    ("subreddit automation_ai manquant", "config.py",
+     '"automation", "webscraping", "AI_Agents", "nocode"]', '"automation", "webscraping", "nocode"]', "tests/test_niche.py"),
+    ("subreddit b2b_growth manquant", "config.py",
+     '"sales", "leadgeneration", "coldemail", "agency"]', '"sales", "leadgeneration", "agency"]', "tests/test_niche.py"),
+    ("mot-clé long (phrase exacte)", "config.py",
+     '            "lead gen", "leads", "outreach",', '            "need lead generation help", "leads", "outreach",', "tests/test_niche.py"),
     ("MIN_SCORE à 7", "config.py",
      'MIN_SCORE = int(os.getenv("MIN_SCORE") or "5")', 'MIN_SCORE = int(os.getenv("MIN_SCORE") or "7")',
      "tests/test_niche.py"),
     ("monetization_type libre", "llm_client.py",
      """monetization_type: Literal["Recommandation d'outil", "Prestation"]""", "monetization_type: str",
      "tests/test_niche.py"),
-    ("requête prestation manquante", "config.py",
-     '            "looking for a freelancer",\n', "", "tests/test_niche.py"),
+    ("mot-clé b2b_growth manquant", "config.py",
+     '"clay", "deliverability", "agency",', '"clay", "agency",', "tests/test_niche.py"),
     ("FILTER refuse les prestataires", "llm_client.py",
      "ou la recherche d'un prestataire, d'un freelance,",
      "(recherche d'un prestataire = 'non'), d'un freelance,",
@@ -120,8 +134,27 @@ MUTATIONS = [
     ("monteur vidéo routé en Prestation", "llm_client.py",
      "- OU l'auteur cherche un monteur vidéo, un designer ou un rédacteur: ce n'est PAS le profil.",
      "- OU l'auteur cherche un monteur vidéo: « Prestation ».", "tests/test_niche.py"),
-    ("requête du profil manquante", "config.py",
-     '            "need a scraper",\n', "", "tests/test_niche.py"),
+    ("correspondance sensible à la casse", "scrapers.py",
+     '    return (text or "").lower().replace("\\u2019", "\'")', '    return (text or "").replace("\\u2019", "\'")', "tests/test_niche.py"),
+    ("correspondance en sous-chaîne (api dans capital)", "scrapers.py",
+     'if needle and re.search(r"(?<!\\w)" + re.escape(needle), lowered):', "if needle and needle in lowered:", "tests/test_niche.py"),
+    ("correspondance au mot entier (lead gen ≠ lead generation)", "scrapers.py",
+     'if needle and re.search(r"(?<!\\w)" + re.escape(needle), lowered):',
+     'if needle and re.search(r"(?<!\\w)" + re.escape(needle) + r"(?!\\w)", lowered):', "tests/test_niche.py"),
+    ("QUALIFIER: priorité problème/budget retirée", "llm_client.py",
+     "PRIORITÉ (ce qu'on cherche): une personne qui a un problème métier concret, un budget, ou",
+     "PRIORITÉ (ce qu'on cherche): une personne,", "tests/test_niche.py"),
+    ("QUALIFIER: vendeurs non rejetés", "llm_client.py",
+     "- Vendeurs et autopromotion: l'auteur propose ses propres services, son agence ou son produit,",
+     "- Autopromotion: l'auteur propose ses propres services ou son produit,", "tests/test_niche.py"),
+    ("QUALIFIER: anciennes niches", "llm_client.py",
+     '- niche: exactement "automation_ai" (automatisation IA, scraping, n8n/Make/Zapier, API) ou',
+     "- niche: \"Demande de recommandation d'outil\" ou", "tests/test_niche.py"),
+    ("QUALIFIER: route b2b_growth retirée", "llm_client.py",
+     "  une « Prestation ». Sinon recommander 1 ou 2 outils adaptés (ex: HubSpot, Apollo, Clay,",
+     "  une « Prestation ». Sinon recommander 1 ou 2 outils adaptés (ex: un CRM,", "tests/test_niche.py"),
+    ("FILTER sans B2B", "llm_client.py",
+     '"design, rédaction, génération de leads, cold email, CRM) ?")', '"design, rédaction) ?")', "tests/test_niche.py"),
 
     # Rapport par requête
     ("coût par requête nul", "ai_qualifier.py",
@@ -340,10 +373,112 @@ MUTATIONS = [
      "new_index = (rotation_index + rotation_slots) % total_queries",
      "new_index = (rotation_index + queries_to_run) % total_queries", "tests/test_verdict_reasons.py"),
     ("requête Shopify remise", "config.py",
-     '            "need a website built",\n', '            "need a website built",\n            "need a shopify developer",\n', "tests/test_verdict_reasons.py"),
+     '"help with", "looking for",', '"help with", "looking for", "shopify developer",', "tests/test_verdict_reasons.py"),
     ("FILTER cite Shopify", "llm_client.py",
      '"intégration Stripe, correctif ou création de site, montage vidéo, design, "',
      '"intégration Stripe, correctif ou création de site, Shopify, montage vidéo, design, "', "tests/test_verdict_reasons.py"),
+
+    # QUALIFIER par défaut, langue et Markdown des brouillons
+    ("QUALIFIER par défaut remis sur Gemini", "llm_client.py",
+     '"QUALIFIER": "groq:openai/gpt-oss-120b",', '"QUALIFIER": "gemini:gemini-2.5-flash",', "tests/test_llm_client.py"),
+    ("Markdown accepté", "llm_client.py",
+     "    for marker in MARKDOWN_MARKERS:\n        if marker in text:", "    for marker in ():\n        if marker in text:", "tests/test_drafts.py"),
+    ("blocs de code acceptés", "llm_client.py",
+     'MARKDOWN_MARKERS = ("**", "```")', 'MARKDOWN_MARKERS = ("**",)', "tests/test_drafts.py"),
+    ("consigne de langue retirée", "llm_client.py",
+     "IMPÉRATIVEMENT écrits dans la même langue que", "écrits dans la langue de ton choix plutôt que", "tests/test_drafts.py"),
+    ("consigne anti-Markdown retirée", "llm_client.py",
+     "Texte brut naturel uniquement: AUCUN Markdown", "Markdown autorisé si utile: AUCUNE limite", "tests/test_drafts.py"),
+    ("message privé remis en français", "llm_client.py",
+     "- dm_closing_script: message privé dans la langue du post, en texte brut.",
+     "- dm_closing_script: message privé en français.", "tests/test_drafts.py"),
+
+    # Reddit (flux RSS) et Hacker News (Algolia)
+    ("Reddit: auteur repris", "scrapers.py",
+     '        "author": "unknown",  # jamais stocké (NLPD)\n        "url": url,\n        "created_at": item.get("createdAt") or "",',
+     '        "author": item.get("author") or "unknown",\n        "url": url,\n        "created_at": item.get("createdAt") or "",', "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: identifiant t3_ gardé", "scrapers.py",
+     '    raw = raw[3:] if raw.startswith("t3_") else raw\n', "", "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: URLs en chaînes (refusées par l'Actor)", "scrapers.py",
+     '        "urls": [{"url": url} for url in reddit_subreddit_urls(subreddits)],', '        "urls": reddit_subreddit_urls(subreddits),',
+     "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: tri hot", "scrapers.py", '        "sort": "new",\n', '        "sort": "hot",\n', "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: commentaires inclus", "scrapers.py",
+     '        "includeComments": False,', '        "includeComments": True,', "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: sans filterKeywords", "scrapers.py",
+     '        "filterKeywords": [k.lower() for k in keywords if k],\n', "", "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: filterKeywords en casse d'origine", "scrapers.py",
+     '"filterKeywords": [k.lower() for k in keywords if k],', '"filterKeywords": [k for k in keywords if k],', "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: 100 posts par subreddit", "config.py",
+     '    "reddit": 20,  # 20 nouveaux posts par subreddit (maxPostsPerSource)',
+     '    "reddit": 100,  # 20 nouveaux posts par subreddit (maxPostsPerSource)', "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: recherche au lieu de /new/", "scrapers.py",
+     'return [f"https://www.reddit.com/r/{sub}/new/" for sub in subreddits]',
+     'return [f"https://www.reddit.com/r/{sub}/search/" for sub in subreddits]', "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: sans plafond de facturation", "scrapers.py",
+     "            max_total_charge_usd=Decimal(str(config.APIFY_REDDIT_MAX_CHARGE_USD)),\n", "", "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: sans timeout", "scrapers.py",
+     "            timeout_secs=config.APIFY_REDDIT_TIMEOUT_SECS,\n", "", "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: pas de filtre local", "scrapers.py",
+     "        if not matched:\n            dropped += 1", "        if False:\n            dropped += 1", "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: commentaires gardés", "scrapers.py",
+     '    if item.get("type") not in (None, "post"):\n        return None\n', "", "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: doublons gardés", "scrapers.py",
+     '        if not post or post["id"] in seen_ids:', "        if not post:", "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: [removed] gardé", "scrapers.py",
+     '    if body.strip() in ("[removed]", "[deleted]"):', "    if False:", "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: sans token, run quand même", "scrapers.py",
+     "    if not config.APIFY_TOKEN:\n        print(\"  ⚠️ Reddit (Apify): APIFY_API_TOKEN absent",
+     "    if False:\n        print(\"  ⚠️ Reddit (Apify): APIFY_API_TOKEN absent", "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: erreur Apify non rattrapée", "scrapers.py",
+     '    except Exception as e:\n        print(f"  ⚠️ Reddit (Apify): erreur',
+     '    except KeyError as e:\n        print(f"  ⚠️ Reddit (Apify): erreur', "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: run en échec lu quand même", "scrapers.py",
+     '        if status != "SUCCEEDED":', '        if False:', "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: dataset nommé ignoré", "scrapers.py",
+     'dataset_id = (run.get("namedDatasetIds") or {}).get("posts") or run.get("defaultDatasetId")',
+     'dataset_id = run.get("defaultDatasetId")', "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: un run par requête", "radar.py",
+     '            found = scrapers.scrape_reddit_apify(niche_config["keywords"], niche_config["subreddits"])',
+     '            found = [p for k in niche_config["keywords"] for p in scrapers.scrape_reddit_apify([k], niche_config["subreddits"])]', "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit joué même désactivé", "radar.py",
+     "    for niche in niches if config.platform_enabled(\"reddit\") else []:", "    for niche in niches:", "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: subreddits de la mauvaise niche", "radar.py",
+     '            found = scrapers.scrape_reddit_apify(niche_config["keywords"], niche_config["subreddits"])',
+     '            found = scrapers.scrape_reddit_apify(niche_config["keywords"], config.NICHES["b2b_growth"]["subreddits"])',
+     "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: mots-clés de la sélection seulement", "radar.py",
+     '            found = scrapers.scrape_reddit_apify(niche_config["keywords"], niche_config["subreddits"])',
+     '            found = scrapers.scrape_reddit_apify([q["keyword"] for q in queries if q.get("niche_name") == niche], niche_config["subreddits"])',
+     "tests/test_reddit_hn_scrapers.py"),
+    ("Reddit: posts non comptés par requête", "radar.py",
+     '            _query_stat(post["query"])["reddit"] += 1', "            pass", "tests/test_reddit_hn_scrapers.py"),
+    ("HN joué même désactivé", "radar.py",
+     '            if config.platform_enabled("hn"):', "            if True:", "tests/test_reddit_hn_scrapers.py"),
+    ("Apify non bloqué en test", "tests/conftest.py",
+     '    monkeypatch.setattr(scrapers, "ApifyClient", _blocked)  # jamais de run Apify payant\n', "",
+     "tests/test_reddit_hn_scrapers.py"),
+    ("HN: stories au lieu d'Ask HN et commentaires", "scrapers.py",
+     'HN_TAGS = "(ask_hn,comment)"', 'HN_TAGS = "story"', "tests/test_reddit_hn_scrapers.py"),
+    ("HN: fenêtre de 30 jours", "scrapers.py", "HN_WINDOW_DAYS = 7", "HN_WINDOW_DAYS = 30", "tests/test_reddit_hn_scrapers.py"),
+    ("HN: statut HTTP ignoré", "scrapers.py",
+     '        if response.status_code != 200:\n            print(f"  ⚠️ Hacker News: HTTP',
+     '        if False:\n            print(f"  ⚠️ Hacker News: HTTP', "tests/test_reddit_hn_scrapers.py"),
+    ("HN: délai dépassé non rattrapé", "scrapers.py",
+     '    except Exception as e:\n        print(f"  ⚠️ Hacker News: erreur',
+     '    except ValueError as e:\n        print(f"  ⚠️ Hacker News: erreur', "tests/test_reddit_hn_scrapers.py"),
+    ("HTML non nettoyé", "scrapers.py",
+     '    text = html.unescape(_TAG_RE.sub("", text))', "    text = text", "tests/test_reddit_hn_scrapers.py"),
+    ("texte non tronqué", "config.py", "MAX_POST_CHARS = 1500", "MAX_POST_CHARS = 15000", "tests/test_reddit_hn_scrapers.py"),
+    ("délai HTTP de 60 s", "config.py", "HTTP_TIMEOUT = 15", "HTTP_TIMEOUT = 60", "tests/test_reddit_hn_scrapers.py"),
+    ("URL dans les logs d'erreur", "scrapers.py",
+     "_URL_RE.sub('[url]', str(e))", "str(e)", "tests/test_reddit_hn_scrapers.py"),
+    ("tableau de bord sans filtre Reddit", "dashboard.py",
+     '                    <option value="Reddit">Reddit</option>\n', "", "tests/test_reddit_hn_scrapers.py"),
+    ("--explain: âge des posts X seulement", "radar.py",
+     "scrapers.format_age(scrapers.post_datetime(post))", 'scrapers.format_age(scrapers.tweet_datetime(post["id"]))', "tests/test_reddit_hn_scrapers.py"),
+
+    # Pipeline e-commerce (produits viraux TikTok)
 
     # Logs du passage
     ("résultats DDG non comptés", "scrapers.py",
@@ -356,9 +491,13 @@ MUTATIONS = [
 
 
 def tracked_files():
-    out = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True)
-    # Tous les fichiers suivis (certains tests lisent .github/workflows/radar.yml)
-    return [line for line in out.stdout.splitlines() if line]
+    # Fichiers suivis ET nouveaux fichiers non ignorés (un test pas encore commité
+    # doit être copié, sinon pytest ne le trouve pas). Certains tests lisent
+    # .github/workflows/radar.yml.
+    out = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+                         cwd=ROOT, capture_output=True, text=True, check=True)
+    return sorted({line for line in out.stdout.splitlines()
+                   if line and os.path.isfile(os.path.join(ROOT, line))})
 
 
 def make_copy(dest):
@@ -376,33 +515,53 @@ def run_tests(cwd, target):
     return result.returncode
 
 
+def check_mutation(base, clean, idx, mutation):
+    """Applique une mutation dans sa propre copie et lance son test. Retourne (ligne, échec)."""
+    name, rel, old, new, target = mutation
+    if not os.path.isfile(os.path.join(clean, target)):
+        return f"KO  [{idx:02d}] {name}: fichier de test {target} absent de la copie", True
+    work = os.path.join(base, f"m{idx}")
+    make_copy(work)
+    path = os.path.join(work, rel)
+    with open(path, encoding="utf-8") as f:
+        source = f.read()
+    count = source.count(old)
+    if count != 1:
+        return f"KO  [{idx:02d}] {name}: texte d'origine trouvé {count} fois dans {rel}", True
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(source.replace(old, new))
+    code = run_tests(work, target)
+    shutil.rmtree(work, ignore_errors=True)
+    if code in (4, 5):
+        # 4: fichier ou option introuvable, 5: aucun test collecté. Ce n'est
+        # pas une détection: le test n'a pas tourné.
+        return f"KO  [{idx:02d}] {name}: pytest code {code}, aucun test exécuté ({target})", True
+    killed = code != 0
+    return (f"{'OK ' if killed else 'KO '} [{idx:02d}] {name} ({rel}) -> "
+            f"{'détectée' if killed else 'NON détectée'} par {target}"), not killed
+
+
 def main():
+    # Chaque mutation a sa propre copie: on peut en lancer plusieurs à la fois
+    # (l'import des dépendances depuis /mnt/c prend ~40 s par pytest sous WSL).
+    jobs = int(os.getenv("MUTATION_JOBS") or "3")
     failures = 0
     with tempfile.TemporaryDirectory(prefix="radar-mutation-") as base:
         clean = os.path.join(base, "clean")
         make_copy(clean)
         code = run_tests(clean, "tests")
-        print(f"{'OK ' if code == 0 else 'KO '} copie non mutée: tests {'verts' if code == 0 else 'en échec'}")
+        print(f"{'OK ' if code == 0 else 'KO '} copie non mutée: tests {'verts' if code == 0 else 'en échec'}",
+              flush=True)
         if code != 0:
             return 1
 
-        for idx, (name, rel, old, new, target) in enumerate(MUTATIONS, 1):
-            work = os.path.join(base, f"m{idx}")
-            make_copy(work)
-            path = os.path.join(work, rel)
-            with open(path, encoding="utf-8") as f:
-                source = f.read()
-            count = source.count(old)
-            if count != 1:
-                print(f"KO  [{idx:02d}] {name}: texte d'origine trouvé {count} fois dans {rel}")
-                failures += 1
-                continue
-            with open(path, "w", encoding="utf-8", newline="") as f:
-                f.write(source.replace(old, new))
-            killed = run_tests(work, target) != 0
-            print(f"{'OK ' if killed else 'KO '} [{idx:02d}] {name} ({rel}) -> "
-                  f"{'détectée' if killed else 'NON détectée'} par {target}")
-            failures += 0 if killed else 1
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            futures = [pool.submit(check_mutation, base, clean, idx, mutation)
+                       for idx, mutation in enumerate(MUTATIONS, 1)]
+            for future in futures:  # résultats dans l'ordre des mutations
+                line, failed = future.result()
+                print(line, flush=True)
+                failures += int(failed)
 
     print(f"\n{len(MUTATIONS) - failures}/{len(MUTATIONS)} mutations détectées")
     return 0 if failures == 0 else 1

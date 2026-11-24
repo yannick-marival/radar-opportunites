@@ -2,7 +2,7 @@
 Fixtures communes.
 
 - Chaque test tourne sur une base SQLite temporaire (jamais le vrai leads.db).
-- Le réseau est bloqué: requests, DuckDuckGo et google-genai lèvent une erreur
+- Le réseau est bloqué: requests, DuckDuckGo, Apify et google-genai lèvent une erreur
   si un test oublie de les simuler.
 - En fin de session, on vérifie que le vrai leads.db n'a pas bougé.
 """
@@ -75,6 +75,8 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(requests.Session, "request", _blocked)
     import scrapers
     monkeypatch.setattr(scrapers, "DDGS", _blocked)
+    monkeypatch.setattr(scrapers, "ApifyClient", _blocked)  # jamais de run Apify payant
+    scrapers.reset_run_stats()  # compteurs du passage propres à chaque test
     monkeypatch.setattr(config, "DDG_RETRY_PAUSE", 0)
     import llm_client
     monkeypatch.setattr(llm_client.genai, "Client", _blocked)

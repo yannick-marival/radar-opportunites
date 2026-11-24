@@ -16,7 +16,7 @@ def test_prices_of_default_models():
            for provs in c.providers.values() for p in provs}
     assert got == {
         ("groq", "openai/gpt-oss-20b"): (0.075, 0.30),
-        ("gemini", "gemini-2.5-flash"): (0.30, 2.50),
+        ("groq", "openai/gpt-oss-120b"): (0.15, 0.60),
         ("groq", "qwen/qwen3.8-27b"): (0.80, 4.00),
     }
 
@@ -57,6 +57,7 @@ def test_gemini_thoughts_count_as_output(monkeypatch):
             return SimpleNamespace(text="{}", usage_metadata=usage)
 
     monkeypatch.setattr(llm_client.genai, "Client", lambda api_key: SimpleNamespace(models=FakeModels()))
+    monkeypatch.setenv("QUALIFIER_PROVIDERS", "gemini:gemini-2.5-flash")  # chemin Gemini testé explicitement
     c = LLMClient()
     provider = c.providers["qualifier"][0]
     c._call_gemini(provider, "sys", "user", response_schema=None)

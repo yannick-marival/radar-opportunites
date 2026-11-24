@@ -19,8 +19,9 @@ def test_no_apify_token_skips_apify_sources_and_says_so(monkeypatch, capsys):
     assert config.APIFY_TOKEN == ""  # conftest
     monkeypatch.setattr(config, "ENABLED_PLATFORMS", {"x", "tiktok", "instagram"})
     monkeypatch.setattr(config, "USE_APIFY_X", True)
-    # toutes les requêtes de la rotation, y compris celle des hashtags Instagram
-    monkeypatch.setattr(config, "MAX_QUERIES_PER_RUN", 9)
+    # toutes les requêtes de la rotation, y compris celles des hashtags Instagram
+    monkeypatch.setattr(config, "MAX_QUERIES_PER_RUN", len(radar.build_query_list()))
+    assert any(q["type"] == "instagram_hashtags" for q in radar.build_query_list())
     monkeypatch.setattr(ai_qualifier, "process_posts_batch", lambda posts, niche_name, dry_run=False: [])
     calls = _spies(monkeypatch)
 

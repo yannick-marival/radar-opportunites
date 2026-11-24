@@ -23,7 +23,9 @@ import config
 # Modèles par défaut quand <ROLE>_PROVIDERS est absent ou vide
 DEFAULT_PROVIDERS = {
     "FILTER": "groq:openai/gpt-oss-20b",
-    "QUALIFIER": "gemini:gemini-2.5-flash",
+    # gpt-oss-120b: le compte Gemini est en HTTP 402 (crédits épuisés). Sans
+    # QUALIFIER_PROVIDERS dans .env, le radar doit quand même qualifier.
+    "QUALIFIER": "groq:openai/gpt-oss-120b",
     "AUDITOR": "groq:qwen/qwen3.8-27b",
 }
 
@@ -86,7 +88,7 @@ FILTER_SYSTEM = ("Tu détectes deux types de demandes: une recommandation d'outi
                  "ou la recherche d'un prestataire, d'un freelance, d'un dépannage urgent ou d'une "
                  "création sur mesure (script Python, scraper, automatisation Zapier/Make/n8n ou IA, "
                  "intégration Stripe, correctif ou création de site, montage vidéo, design, "
-                 "rédaction). "
+                 "rédaction, génération de leads, cold email, CRM). "
                  "Autopromotion (l'auteur propose ses propres services ou son produit), annonce de produit, "
                  "offre d'emploi salarié classique (CDI, stage) ou blague = 'non'. "
                  "Réponds par 'oui' ou 'non', suivi d'un tiret et d'une raison courte.")
@@ -94,7 +96,7 @@ FILTER_QUESTION = ("L'auteur de ce post demande-t-il une recommandation d'outil 
                    "(alternative, outil pour une tâche, outil actuel trop cher), ou cherche-t-il "
                    "un prestataire, un freelance, un dépannage urgent ou une création sur mesure "
                    "(script Python, scraper, automatisation, Stripe, site web, montage vidéo, "
-                   "design, rédaction) ?")
+                   "design, rédaction, génération de leads, cold email, CRM) ?")
 
 
 _YES_NO_RE = re.compile(r"^[\W_]*(oui|yes|non|no)\b", re.IGNORECASE)
@@ -154,6 +156,9 @@ Réponds par 'oui' ou 'non', puis « — » et une raison de 15 mots maximum, en
 # aucune expérience, équipe ou agence inventée.
 BANNED_DRAFT_PHRASES = ("years of experience", "années d'expérience", "notre équipe",
                         "our team", "agence")
+# Markdown: ni X, ni Reddit en réponse rapide, ni Hacker News ne l'affichent
+# comme prévu; les brouillons sont en texte brut.
+MARKDOWN_MARKERS = ("**", "```")
 # Route « Recommandation d'outil »: on recommande, on n'offre pas ses services.
 SERVICE_OFFER_PHRASES = ("i can help", "i can do", "i'd be happy to", "hire me", "dm me",
                          "je peux vous aider", "je peux le faire", "je peux m'en charger",
@@ -166,6 +171,9 @@ def draft_problem(monetization_type: str, *drafts: str) -> Optional[str]:
     for phrase in BANNED_DRAFT_PHRASES:
         if phrase in text:
             return f"brouillon refusé: contient « {phrase} » (expérience, équipe ou agence inventée)"
+    for marker in MARKDOWN_MARKERS:
+        if marker in text:
+            return f"brouillon refusé: Markdown « {marker} » (texte brut uniquement)"
     if monetization_type == "Recommandation d'outil":
         for phrase in SERVICE_OFFER_PHRASES:
             if phrase in text:
@@ -175,7 +183,7 @@ def draft_problem(monetization_type: str, *drafts: str) -> Optional[str]:
 
 def qualifier_system_prompt() -> str:
     """Prompt système du QUALIFIER: profil, deux routes, règles d'honnêteté."""
-    return f"""Tu repères sur X des demandes et tu écris des brouillons de réponse pour un freelance
+    return f"""Tu repères sur X, Reddit et Hacker News des demandes et tu écris des brouillons de réponse pour un freelance
 qui travaille SEUL et cherche son premier client (objectif « premier dollar »).
 SON PROFIL, et rien d'autre: {config.USER_PROFILE}.
 
@@ -192,6 +200,11 @@ ROUTE « Recommandation d'outil »:
   Recommander 1 ou 2 outils qui font le travail, avec une raison concrète liée au besoin
   (vidéo: Submagic, OpusClip, Descript, CapCut; design: Canva; rédaction: un assistant
   d'écriture IA), SANS offrir ses services.
+- OU l'auteur cherche de la génération de leads, du cold email, un CRM ou un outil de
+  prospection (niche « b2b_growth »): hors profil, sauf l'automatisation ou l'intégration
+  technique (ex: connecter HubSpot à un formulaire, automatiser un CRM avec n8n), qui est
+  une « Prestation ». Sinon recommander 1 ou 2 outils adaptés (ex: HubSpot, Apollo, Clay,
+  Instantly, lemlist), SANS offrir ses services.
 - Autre demande hors profil (boutique Shopify complète, site ou application sur mesure...):
   « Recommandation d'outil » seulement si un outil répond vraiment au besoin, sinon
   is_opportunity=false.
@@ -204,8 +217,20 @@ HONNÊTETÉ (règle absolue, sinon le brouillon est refusé):
 - Route « Recommandation d'outil »: aucune offre de service ("I can help", "DM me",
   "je peux vous aider", "contactez-moi"...).
 
+LANGUE ET FORMAT (règle absolue, sinon le brouillon est refusé):
+- suggested_reply ET dm_closing_script sont IMPÉRATIVEMENT écrits dans la même langue que
+  le post original: anglais si le post est en anglais, français s'il est en français, etc.
+- Texte brut naturel uniquement: AUCUN Markdown (ni **gras**, ni *italique*, ni titres #,
+  ni blocs de code ```, ni listes à puces) dans suggested_reply et dm_closing_script.
+
+PRIORITÉ (ce qu'on cherche): une personne qui a un problème métier concret, un budget, ou
+qui cherche un prestataire, un freelance ou un outil pour le résoudre. Plus le problème,
+le budget ou le délai sont précis, plus le score est haut.
+
 CE QUI N'EST PAS UNE OPPORTUNITÉ (rejeter):
-- Autopromotion: l'auteur propose ses propres services ou son produit ("I'm a freelance editor, DM me", "we built an alternative to...")
+- Vendeurs et autopromotion: l'auteur propose ses propres services, son agence ou son produit,
+  ou prospecte ("I'm a freelance editor, DM me", "we built an alternative to...", "our agency
+  books 30 calls a month", "I help SaaS get leads", "[For Hire]")
 - Listes ou articles "top 10 tools", contenu marketing
 - Offres d'emploi salarié classiques (CDI, stage, temps plein)
 - Blagues, mèmes, discussions générales sans demande
@@ -227,12 +252,13 @@ ESTIMATION DE VALEUR:
 RÉPONSE JSON (schéma imposé, tous les champs obligatoires):
 - is_opportunity: booléen
 - score: entier de 1 à 10 (1 à 4 si is_opportunity=false)
-- niche: "Demande de recommandation d'outil" ou "Demande de prestation"
+- niche: exactement "automation_ai" (automatisation IA, scraping, n8n/Make/Zapier, API) ou
+  "b2b_growth" (acquisition B2B, leads, cold email, CRM)
 - monetization_type: exactement "Recommandation d'outil" ou "Prestation"
 - estimated_value: texte
 - summary: 1 phrase en français, factuelle: ce qui est cherché et pour quoi
-- suggested_reply: réponse publique dans la langue du post, 2-3 lignes, SANS lien. Outil: 1 ou 2 outils avec la raison concrète. Prestation: offre d'aide précise sur le besoin exprimé, sans expérience inventée.
-- dm_closing_script: message privé en français. Outil: court comparatif des outils recommandés. Prestation: propose d'en discuter, demande le délai et le budget.
+- suggested_reply: réponse publique dans la langue du post, en texte brut, 2-3 lignes, SANS lien. Outil: 1 ou 2 outils avec la raison concrète. Prestation: offre d'aide précise sur le besoin exprimé, sans expérience inventée.
+- dm_closing_script: message privé dans la langue du post, en texte brut. Outil: court comparatif des outils recommandés. Prestation: propose d'en discuter, demande le délai et le budget.
 - reason: raison courte du verdict en français (120 caractères maximum, sans pseudo ni lien), ex: « demande de scraper Python, dans le profil » ou « boutique Shopify complète, hors profil, aucun outil adapté »"""
 
 

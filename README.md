@@ -1,14 +1,20 @@
 # 🎯 Radar d'Opportunités
 
-Repère sur **X (Twitter)** deux types de demandes, les qualifie avec des LLM et prépare une réponse : **recommandation d'outil** (affiliation) ou **prestation**, seulement dans le profil défini par `USER_PROFILE` (Python, scraping, automatisations Zapier/Make/n8n, intégration Stripe, petits correctifs web). Une demande de monteur vidéo, de designer ou de rédacteur est routée en **recommandation d'outil** (Submagic, OpusClip, Descript, CapCut…), sans offre de service.
+Repère sur **X (Twitter)**, **Reddit** et **Hacker News** deux types de demandes, les qualifie avec des LLM et prépare une réponse : **recommandation d'outil** (affiliation) ou **prestation**, seulement dans le profil défini par `USER_PROFILE` (Python, scraping, automatisations Zapier/Make/n8n, intégration Stripe, petits correctifs web). Une demande de monteur vidéo, de designer ou de rédacteur est routée en **recommandation d'outil** (Submagic, OpusClip, Descript, CapCut…), sans offre de service.
 
 ## ✨ Fonctionnalités
 
 - 📡 **Collecte X via DuckDuckGo** (gratuit, sans Apify). TikTok et Instagram sont désactivés par config, le code est conservé (`ENABLED_PLATFORMS`).
-- 🎯 **Deux niches**, 24 requêtes FR/EN en rotation : « Demande de recommandation d'outil » (`alternative à`, `alternative to`, `quel logiciel pour`, `best tool for`, `trop cher`…) et « Demande de prestation » (`cherche un monteur vidéo`, `urgent help with my website`, `looking for a freelancer`, `need a scraper`, `stripe integration help`, `cherche un développeur python`…). Voir `config.py`.
+- 👽 **Reddit via Apify** (SDK `apify-client`, Actor `APIFY_REDDIT_ACTOR_ID`, défaut `prodiger/reddit-scraper`). La recherche et les flux RSS anonymes de Reddit renvoient 404/429 (constaté le 2026-11-24) : l'Actor lit les listes `https://www.reddit.com/r/<sub>/new/` des subreddits de la niche, 20 posts par subreddit (`maxPostsPerSource`), sans commentaires (`includeComments: false`), avec **tous** les mots-clés de la niche, en minuscules, dans `filterKeywords` (posts écartés non facturés). **Un seul run par niche et par passage** (seulement si la rotation du passage contient une requête de la niche) : les listes `/new/` ne dépendent pas de la requête. Chaque post est revérifié localement : seul un post qui contient un mot-clé est envoyé au FILTER, avec ce mot-clé comme requête d'origine. Garde-fous : `max_total_charge_usd` (`APIFY_REDDIT_MAX_CHARGE_USD=0.25`), `timeout_secs` (`APIFY_REDDIT_TIMEOUT_SECS=180`), 140 éléments au plus (7 subreddits × 20). Coût constaté sur un run de test (1 subreddit, 3 posts) : 0,0465 $, surtout le démarrage de l'Actor. Sans `APIFY_API_TOKEN`, ou en cas d'erreur Apify (réseau, quota, run en échec), un avertissement est écrit et Reddit est ignoré : X et Hacker News continuent. Identifiant `reddit:<id>`, lien permalink, auteur jamais repris.
+- 🟧 **Hacker News** (API publique Algolia, sans clé) : Ask HN et commentaires des 7 derniers jours (`search_by_date`, `tags=(ask_hn,comment)`), 30 résultats. Identifiant `hn:<objectID>`, lien `news.ycombinator.com/item?id=…`.
+- Hacker News utilise les requêtes de la rotation de X. Texte : titre + corps, HTML retiré, 1500 caractères au maximum. Une erreur HTTP ou un délai dépassé est noté dans le log et la collecte continue.
+- 🎯 **Deux niches** (`config.NICHES`), 33 mots-clés courts (1 à 2 mots, en anglais) en rotation pour X et Hacker News :
+  - `automation_ai` « Automatisation IA & Scraping » : subreddits `n8n`, `Make`, `zapier`, `automation`, `webscraping`, `AI_Agents`, `nocode` ; mots-clés `automate`, `automation`, `workflow`, `scraper`, `scraping`, `api`, `webhook`, `ai agent`, `n8n`, `make`, `zapier`, `integration`, `hire`, `freelance`, `consultant`, `help with`, `looking for`.
+  - `b2b_growth` « Acquisition B2B & Lead Gen » : subreddits `SaaS`, `Entrepreneur`, `smallbusiness`, `sales`, `leadgeneration`, `coldemail`, `agency` ; mots-clés `lead gen`, `leads`, `outreach`, `cold email`, `clients`, `crm`, `hubspot`, `apollo`, `clay`, `deliverability`, `agency`, `looking for`, `recommend`, `alternative`, `budget`, `pay for`.
+  - Pré-filtre local (Reddit) : insensible à la casse, un seul mot-clé suffit, au début d'un mot (`api` trouve « APIs » mais pas « capital » ; `lead gen` trouve « lead generation »). Le FILTER puis le QUALIFIER jugent l'intention réelle : problème métier concret, budget ou recherche de prestataire ; les vendeurs et l'autopromotion sont rejetés.
 - 🦆 **DuckDuckGo** : 30 résultats par requête, 7 derniers jours.
-- 🤖 **Qualification en cascade** : FILTER `groq:openai/gpt-oss-20b` → QUALIFIER `gemini:gemini-2.5-flash` → AUDITOR `groq:qwen/qwen3.8-27b` (voir `ARCHITECTURE_MULTI_FOURNISSEURS.md`).
-- 💬 **Réponse générée** : réponse publique sans lien (1 ou 2 outils, ou offre d'aide pour une prestation du profil) + message privé. `monetization_type` vaut « Recommandation d'outil » ou « Prestation ».
+- 🤖 **Qualification en cascade** : FILTER `groq:openai/gpt-oss-20b` → QUALIFIER `groq:openai/gpt-oss-120b` → AUDITOR `groq:qwen/qwen3.8-27b` (voir `ARCHITECTURE_MULTI_FOURNISSEURS.md`).
+- 💬 **Réponse générée** : réponse publique sans lien (1 ou 2 outils, ou offre d'aide pour une prestation du profil) + message privé, **tous deux dans la langue du post et en texte brut** (un brouillon contenant `**` ou ` ``` ` est refusé comme une réponse hors schéma). `monetization_type` vaut « Recommandation d'outil » ou « Prestation ».
 - 🧾 **Brouillons honnêtes** : aucune expérience, équipe ou agence inventée. Un brouillon contenant « years of experience », « années d'expérience », « notre équipe », « our team » ou « agence », ou une recommandation d'outil qui offre un service (« I can help », « DM me »…), est refusé comme une réponse hors schéma (un nouvel essai, puis fournisseur suivant).
 - 🗂️ **Posts déjà vus** : un post rejeté n'est pas requalifié au passage suivant (table `seen_posts`, avec une raison courte : 120 caractères, sans pseudo ni lien, affichée aussi dans le log).
 - ⚖️ **Cohérence du QUALIFIER** : une non-opportunité doit être notée de 1 à 4. Une réponse incohérente est invalide (nouvel essai, puis fournisseur suivant). Si elle reste incohérente avec un score ≥ 6, le post est stocké « À vérifier » (raison visible dans le tableau de bord), jamais rejeté ; avec un score de 5, il n'est pas marqué vu et sera rejugé.
@@ -33,8 +39,8 @@ cp .env.example .env
 ```
 
 **Requis :**
-- `GROQ_API_KEY` : https://console.groq.com (FILTER et AUDITOR)
-- `GEMINI_API_KEY` : https://aistudio.google.com/apikey (QUALIFIER)
+- `GROQ_API_KEY` : https://console.groq.com (FILTER, QUALIFIER et AUDITOR)
+- `GEMINI_API_KEY` : https://aistudio.google.com/apikey (seulement si un rôle utilise `gemini:…`)
 - `TELEGRAM_BOT_TOKEN` : bot créé avec @BotFather
 - `TELEGRAM_CHAT_ID` : votre ID (@userinfobot)
 
@@ -42,10 +48,11 @@ cp .env.example .env
 - `FILTER_PROVIDERS`, `QUALIFIER_PROVIDERS`, `AUDITOR_PROVIDERS` : vides = modèles par défaut ci-dessus
 - `DDG_BACKENDS` : moteurs interrogés par ddgs, **un par un et dans cet ordre**, résultats fusionnés (défaut : `yahoo,duckduckgo,brave,startpage,mojeek`, les seuls noms valides en ddgs 9.16 ; un nom inconnu est ignoré avec un log, jamais de repli sur « auto »/Wikipédia).
 - `DDG_EMPTY_RETRIES=2`, `DDG_RETRY_PAUSE=5` : un passage à 0 résultat est rejoué jusqu'à 2 fois après 5 s. Yahoo, seul moteur qui renvoie des tweets, répond environ 1 fois sur 3 pour une même requête.
-- `APIFY_TOKEN` (ou `APIFY_API_TOKEN`) : sans token, les sources Apify sont sautées et c'est écrit dans les logs
-- `ENABLED_PLATFORMS=x` : plateformes actives (`x`, `tiktok`, `instagram`)
+- `APIFY_API_TOKEN` (ou `APIFY_TOKEN`) : requis pour Reddit ; sans token, les sources Apify (Reddit, TikTok, Instagram) sont sautées et c'est écrit dans les logs
+- `APIFY_REDDIT_ACTOR_ID=prodiger/reddit-scraper`, `APIFY_REDDIT_MAX_CHARGE_USD=0.25`, `APIFY_REDDIT_TIMEOUT_SECS=180` : Actor Reddit, plafond de facturation et durée d'un run
+- `ENABLED_PLATFORMS=x,reddit,hn` : plateformes actives (`x`, `reddit`, `hn`, `tiktok`, `instagram`) ; vide = `x,reddit,hn`
 - `MIN_SCORE=5` : score minimum pour une alerte Telegram (et pour l'AUDITOR)
-- `MAX_QUERIES_PER_RUN=6` : requêtes par passage (rotation sur les 24)
+- `MAX_QUERIES_PER_RUN=6` : requêtes par passage (rotation sur les 33)
 - `MAX_COST_PER_RUN=1.0` : plafond de coût LLM par passage, calculé avec les tokens réels et les prix par modèle (`ARCHITECTURE_MULTI_FOURNISSEURS.md`). Un modèle sans prix connu est refusé au démarrage.
 - `MAX_ALERT_RETRIES=3` : renvois maximum d'une alerte en échec
 - `AUDIT_MIN_SCORE=5`, `AUDIT_MAX_GAP=4` : pas d'alerte Telegram si l'audit est < 5, si l'écart QUALIFIER/AUDITOR est de 4 points ou plus, ou si l'audit a échoué ; l'opportunité est stockée avec le statut **« À vérifier »** (filtre et compteur dans le tableau de bord)
@@ -56,7 +63,7 @@ cp .env.example .env
 python radar.py --dry-run
 ```
 
-Données de démonstration, **aucun appel d'API** (ni DuckDuckGo, ni LLM, ni Telegram) et base SQLite temporaire : le vrai `leads.db` n'est ni lu ni modifié.
+Données de démonstration, **aucun appel d'API** (ni DuckDuckGo, ni Apify, ni Hacker News, ni LLM, ni Telegram) et base SQLite temporaire : le vrai `leads.db` n'est ni lu ni modifié.
 
 ### 4. Vrai passage
 
@@ -113,7 +120,7 @@ radar-opportunites/
 
 ```bash
 python -m pytest -q tests          # tests (n'écrivent jamais dans leads.db)
-python tests/mutation_check.py     # contrôle par mutation (copies temporaires)
+python tests/mutation_check.py     # contrôle par mutation (copies temporaires, MUTATION_JOBS=3 en parallèle)
 ```
 
 ## 💡 Conseils

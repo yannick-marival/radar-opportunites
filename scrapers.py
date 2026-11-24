@@ -1,12 +1,16 @@
 """
-Collecte multi-plateformes résiliente (TikTok, Instagram, X/Twitter).
-Utilise Apify et DuckDuckGo avec gestion d'erreurs isolée par plateforme.
+Collecte multi-plateformes résiliente (X/Twitter, Reddit, Hacker News, TikTok, Instagram).
+Utilise DuckDuckGo (X), Apify (Reddit, et TikTok/Instagram/X en option) et l'API
+publique Algolia de Hacker News, avec gestion d'erreurs isolée par plateforme.
 """
+import html
 import re
 import time
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import List, Dict, Any, Optional
 from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
+import requests
 from apify_client import ApifyClient
 try:
     from ddgs import DDGS
@@ -42,11 +46,11 @@ def x_external_id(url: str) -> Optional[str]:
 _TWITTER_EPOCH_MS = 1288834974657
 
 # Compteurs du passage en cours (remis à zéro par reset_run_stats)
-RUN_STATS = {"ddg_queries": 0, "ddg_results": 0}
+RUN_STATS = {"ddg_queries": 0, "ddg_results": 0, "reddit_posts": 0, "hn_posts": 0}
 
 
 def reset_run_stats():
-    RUN_STATS.update(ddg_queries=0, ddg_results=0)
+    RUN_STATS.update(ddg_queries=0, ddg_results=0, reddit_posts=0, hn_posts=0)
 
 
 def tweet_datetime(external_id: str) -> Optional[datetime]:
@@ -439,6 +443,266 @@ def scrape_x_duckduckgo(query: str) -> List[Dict[str, Any]]:
         print(f"  ⚠️ X (DuckDuckGo): Erreur lors de la collecte - {str(e)}")
         # On ne raise pas d'exception pour DuckDuckGo (mode dégradé acceptable)
         return []
+
+
+# ---------------------------------------------------------------------------
+# Reddit (flux RSS publics) et Hacker News (API Algolia), sans clé
+# ---------------------------------------------------------------------------
+
+_TAG_RE = re.compile(r"<[^>]+>")
+_BLOCK_TAG_RE = re.compile(r"<\s*(?:br|/p|p|/div|/li|li|/h\d)\b[^>]*>", re.IGNORECASE)
+_REDDIT_ID_RE = re.compile(r"/comments/([a-z0-9]+)(?:/|$)", re.IGNORECASE)
+_URL_RE = re.compile(r"https?://\S+")
+
+
+def _error_text(e: Exception) -> str:
+    """« Type: message » sans URL (les logs, dont --explain, ne montrent aucun lien)."""
+    return f"{type(e).__name__}: {_URL_RE.sub('[url]', str(e))[:100]}"
+
+
+def html_to_text(fragment: Optional[str]) -> str:
+    """HTML -> texte brut: balises retirées (sauts de ligne gardés), entités décodées."""
+    text = _BLOCK_TAG_RE.sub("\n", fragment or "")
+    text = html.unescape(_TAG_RE.sub("", text))
+    lines = [" ".join(line.split()) for line in text.splitlines()]
+    return "\n".join(line for line in lines if line)
+
+
+def truncate_text(text: str, limit: Optional[int] = None) -> str:
+    """Tronque à `limit` caractères (config.MAX_POST_CHARS), sur une fin de mot, avec « … »."""
+    limit = limit or config.MAX_POST_CHARS
+    if len(text) <= limit:
+        return text
+    cut = text[:limit - 1]
+    space = cut.rfind(" ")
+    if space > limit // 2:
+        cut = cut[:space]
+    return cut.rstrip() + "…"
+
+
+def post_text(title: Optional[str], body: Optional[str]) -> str:
+    """« titre\n\ncorps » nettoyé et tronqué (titre ou corps seul si l'autre manque)."""
+    parts = [p for p in (html_to_text(title), html_to_text(body)) if p]
+    return truncate_text("\n\n".join(parts))
+
+
+def reddit_external_id(item_id: Optional[str], url: str = "") -> Optional[str]:
+    """« reddit:<id> » depuis l'id Apify (« 1qw5kwf » ou « t3_1qw5kwf »), sinon depuis
+    une URL .../comments/<id>/..., ou None."""
+    raw = str(item_id or "").strip().lower()
+    raw = raw[3:] if raw.startswith("t3_") else raw
+    if re.fullmatch(r"[a-z0-9]{3,12}", raw):
+        return f"reddit:{raw}"
+    match = _REDDIT_ID_RE.search(url or "")
+    return f"reddit:{match.group(1).lower()}" if match else None
+
+
+def reddit_canonical_url(item: Dict[str, Any]) -> str:
+    """Lien vers le post Reddit (permalink), sans paramètres de suivi."""
+    link = str(item.get("permalink") or item.get("url") or "")
+    if link.startswith("/"):
+        link = "https://www.reddit.com" + link
+    return link.split("?")[0]
+
+
+def reddit_subreddit_urls(subreddits: List[str]) -> List[str]:
+    """Listes « nouveaux posts » des subreddits ciblés (la recherche Reddit est bloquée)."""
+    return [f"https://www.reddit.com/r/{sub}/new/" for sub in subreddits]
+
+
+def _normalize_for_match(text: str) -> str:
+    return (text or "").lower().replace("\u2019", "'")
+
+
+def keyword_match(text: str, keywords: List[str]) -> Optional[str]:
+    """Premier mot-clé présent dans le texte, ou None. Insensible à la casse;
+    le mot-clé doit commencer un mot (« api » trouve « APIs » mais pas
+    « capital », « lead gen » trouve « lead generation »). Un seul suffit."""
+    lowered = _normalize_for_match(text)
+    for keyword in keywords:
+        needle = _normalize_for_match(keyword).strip()
+        if needle and re.search(r"(?<!\w)" + re.escape(needle), lowered):
+            return keyword
+    return None
+
+
+def reddit_input(keywords: List[str], subreddits: List[str]) -> Dict[str, Any]:
+    """Input économique de l'Actor: listes /new/, 20 posts par subreddit, pas de
+    commentaires, mots-clés filtrés côté Actor (posts écartés non facturés)."""
+    # Format exigé par l'Actor: liste d'objets {"url": ...}. Des chaînes simples
+    # sont refusées (« Items in input.urls ... do not contain valid URLs »,
+    # constaté le 2026-11-24 sur un vrai run).
+    return {
+        "urls": [{"url": url} for url in reddit_subreddit_urls(subreddits)],
+        "sort": "new",
+        "maxPostsPerSource": config.COLLECTION_LIMITS["reddit"],
+        "includeComments": False,
+        "filterKeywords": [k.lower() for k in keywords if k],
+    }
+
+
+def normalize_reddit_item(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Post de l'Actor -> post du radar (même format que X et Hacker News).
+    L'auteur n'est jamais repris (NLPD). Les commentaires sont ignorés."""
+    if item.get("type") not in (None, "post"):
+        return None
+    url = reddit_canonical_url(item)
+    external_id = reddit_external_id(item.get("id"), url)
+    if not external_id:
+        return None
+    body = item.get("selfText") or ""
+    if body.strip() in ("[removed]", "[deleted]"):
+        body = ""
+    text = post_text(item.get("title"), body)
+    if not text:
+        return None
+    return {
+        "id": external_id,
+        "platform": "Reddit",
+        "text": text,
+        "author": "unknown",  # jamais stocké (NLPD)
+        "url": url,
+        "created_at": item.get("createdAt") or "",
+        "comments": item.get("numComments") or 0,
+    }
+
+
+def _reddit_items(client, run: Dict[str, Any], limit: int) -> List[Dict[str, Any]]:
+    """Posts du run: dataset nommé « posts » s'il existe, sinon dataset par défaut."""
+    dataset_id = (run.get("namedDatasetIds") or {}).get("posts") or run.get("defaultDatasetId")
+    if not dataset_id:
+        return []
+    return list(client.dataset(dataset_id).list_items(limit=limit).items)
+
+
+def scrape_reddit_apify(keywords: List[str], subreddits: List[str]) -> List[Dict[str, Any]]:
+    """Reddit via l'Actor Apify config.APIFY_REDDIT_ACTOR_ID (SDK apify-client).
+
+    UN seul run par niche et par passage, sur les subreddits de la niche: les
+    listes /new/ ne dépendent pas de la requête, les relancer par requête
+    paierait plusieurs fois les mêmes posts. Les mots-clés de la niche vont
+    dans filterKeywords (posts écartés non facturés) puis sont revérifiés ici
+    (keyword_match): seul un post qui contient un mot-clé est envoyé au FILTER,
+    avec ce mot-clé en « query ».
+
+    Sans token Apify: avertissement et []. Toute erreur (réseau, quota, délai,
+    run en échec) est notée dans le log et donne []: X et Hacker News continuent.
+    """
+    keywords = [k for k in keywords if k]
+    subreddits = [s for s in subreddits if s]
+    if not config.APIFY_TOKEN:
+        print("  ⚠️ Reddit (Apify): APIFY_API_TOKEN absent, Reddit ignoré (X et Hacker News continuent)")
+        return []
+    if not keywords or not subreddits:
+        return []
+    actor_id = config.APIFY_REDDIT_ACTOR_ID
+    max_items = len(subreddits) * config.COLLECTION_LIMITS["reddit"]
+    print(f"  👽 Reddit (Apify {actor_id}): {len(subreddits)} subreddit(s) en /new/, "
+          f"{len(keywords)} mot(s)-clé(s), {config.COLLECTION_LIMITS['reddit']} posts max par subreddit...")
+    try:
+        client = ApifyClient(config.APIFY_TOKEN)
+        run = client.actor(actor_id).call(
+            run_input=reddit_input(keywords, subreddits),
+            max_items=max_items,
+            max_total_charge_usd=Decimal(str(config.APIFY_REDDIT_MAX_CHARGE_USD)),
+            timeout_secs=config.APIFY_REDDIT_TIMEOUT_SECS,
+            wait_secs=config.APIFY_REDDIT_TIMEOUT_SECS + 30,
+            logger=None,
+        )
+        if not run:
+            print("  ⚠️ Reddit (Apify): aucun run renvoyé, Reddit ignoré")
+            return []
+        status = run.get("status")
+        if status != "SUCCEEDED":
+            print(f"  ⚠️ Reddit (Apify): run terminé avec le statut {status}, Reddit ignoré")
+            return []
+        items = _reddit_items(client, run, max_items)
+    except Exception as e:
+        print(f"  ⚠️ Reddit (Apify): erreur {_error_text(e)}, Reddit ignoré")
+        return []
+
+    posts, seen_ids, dropped = [], set(), 0
+    for item in items:
+        post = normalize_reddit_item(item)
+        if not post or post["id"] in seen_ids:
+            continue
+        matched = keyword_match(post["text"], keywords)
+        if not matched:
+            dropped += 1  # filtre local: jamais envoyé au FILTER
+            continue
+        seen_ids.add(post["id"])
+        posts.append({**post, "query": matched})
+    RUN_STATS["reddit_posts"] += len(posts)
+    print(f"  ✅ Reddit (Apify): {len(items)} élément(s) reçu(s), {len(posts)} post(s) retenu(s) "
+          f"({dropped} sans mot-clé écarté(s))")
+    return posts
+
+
+HN_SEARCH_URL = "https://hn.algolia.com/api/v1/search_by_date"
+HN_TAGS = "(ask_hn,comment)"
+HN_WINDOW_DAYS = 7
+
+
+def parse_hn_hits(data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Réponse JSON Algolia HN -> posts du radar (Ask HN et commentaires)."""
+    posts = []
+    for hit in data.get("hits") or []:
+        object_id = str(hit.get("objectID") or "").strip()
+        if not object_id.isdigit():
+            continue
+        body = hit.get("story_text") or hit.get("comment_text") or ""
+        text = post_text(hit.get("title"), body)
+        if not text:
+            continue
+        posts.append({
+            "id": f"hn:{object_id}",
+            "platform": "HN",
+            "text": text,
+            "author": "unknown",  # jamais stocké (NLPD)
+            "url": f"https://news.ycombinator.com/item?id={object_id}",
+            "created_at": hit.get("created_at") or "",
+            "comments": hit.get("num_comments") or 0,
+        })
+    return posts
+
+
+def scrape_hackernews(query: str, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+    """Recherche Hacker News via l'API publique Algolia (sans clé): Ask HN et
+    commentaires des 7 derniers jours, les plus récents d'abord. Une erreur HTTP
+    ou un délai dépassé donne [] avec un log (la collecte continue)."""
+    now = now or datetime.now(timezone.utc)
+    since = int((now - timedelta(days=HN_WINDOW_DAYS)).timestamp())
+    params = {"query": query, "tags": HN_TAGS, "numericFilters": f"created_at_i>{since}",
+              "hitsPerPage": str(config.COLLECTION_LIMITS["hn"])}
+    print(f"  🟧 Hacker News (Algolia): '{query}'...")
+    try:
+        response = requests.get(HN_SEARCH_URL, params=params, timeout=config.HTTP_TIMEOUT,
+                                headers={"User-Agent": config.HTTP_USER_AGENT})
+        if response.status_code != 200:
+            print(f"  ⚠️ Hacker News: HTTP {response.status_code}, requête ignorée")
+            return []
+        posts = parse_hn_hits(response.json())[:config.COLLECTION_LIMITS["hn"]]
+    except Exception as e:
+        print(f"  ⚠️ Hacker News: erreur {_error_text(e)}, requête ignorée")
+        return []
+    RUN_STATS["hn_posts"] += len(posts)
+    print(f"  ✅ Hacker News: {len(posts)} post(s)")
+    return posts
+
+
+def post_datetime(post: Dict[str, Any]) -> Optional[datetime]:
+    """Date d'un post: Snowflake pour X, champ created_at (ISO 8601) sinon."""
+    when = tweet_datetime(post.get("id", ""))
+    if when:
+        return when
+    raw = (post.get("created_at") or "").strip()
+    if not raw:
+        return None
+    try:
+        when = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
 
 def collect_all_platforms(niche_name: str, niche_config: dict, dry_run: bool = False) -> List[Dict[str, Any]]:

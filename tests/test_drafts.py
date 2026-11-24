@@ -56,5 +56,44 @@ def test_refused_draft_gets_one_retry_then_next_answer(monkeypatch):
 
     monkeypatch.setenv("QUALIFIER_PROVIDERS", "groq:openai/gpt-oss-120b")
     monkeypatch.setattr(LLMClient, "_call_openai_compatible", fake_openai)
-    assert LLMClient().qualify("need a scraper for 200 shops", "X", config.SERVICE_NICHE_NAME) == SERVICE
+    assert LLMClient().qualify("need a scraper for 200 shops", "X", config.AUTOMATION_NICHE) == SERVICE
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("marker_text", [
+    "Try **Submagic** for captions, it is fast.",
+    "Use this:\n```python\nprint(1)\n```",
+])
+@pytest.mark.parametrize("field", ["suggested_reply", "dm_closing_script"])
+def test_markdown_in_drafts_is_refused(marker_text, field, capsys):
+    draft = {**VALID, field: marker_text}
+    assert parse_qualification(json.dumps(draft)) is None
+    assert "brouillon refusé: Markdown" in capsys.readouterr().out
+
+
+def test_markdown_refusal_triggers_the_single_retry(monkeypatch):
+    answers = [json.dumps({**VALID, "suggested_reply": "Try **Submagic**."}), json.dumps(VALID)]
+    calls = []
+
+    def fake_openai(self, provider, messages, response_format=None, max_retries=2):
+        calls.append(1)
+        return LLMResponse(answers[len(calls) - 1], "m", "groq", 0, 0.0)
+
+    monkeypatch.setattr(LLMClient, "_call_openai_compatible", fake_openai)
+    assert LLMClient().qualify("Any alternative to Notion?", "X", config.GROWTH_NICHE) == VALID
+    assert len(calls) == 2
+
+
+def test_plain_text_draft_is_accepted():
+    assert draft_problem("Recommandation d'outil", "Try Submagic: it adds captions in one click.",
+                         "Submagic vs OpusClip: Submagic for captions, OpusClip for clips.") is None
+
+
+def test_qualifier_prompt_requires_post_language_and_plain_text():
+    from llm_client import qualifier_system_prompt
+    prompt = qualifier_system_prompt()
+    assert "IMPÉRATIVEMENT écrits dans la même langue que\n  le post original" in prompt
+    assert "AUCUN Markdown" in prompt
+    assert "dm_closing_script: message privé dans la langue du post, en texte brut" in prompt
+    assert "message privé en français" not in prompt
+    assert "X, Reddit et Hacker News" in prompt

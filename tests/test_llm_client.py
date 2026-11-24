@@ -27,7 +27,7 @@ def test_default_providers():
     got = {role: [(p.name, p.model) for p in provs] for role, provs in c.providers.items()}
     assert got == {
         "filter": [("groq", "openai/gpt-oss-20b")],
-        "qualifier": [("gemini", "gemini-2.5-flash")],
+        "qualifier": [("groq", "openai/gpt-oss-120b")],
         "auditor": [("groq", "qwen/qwen3.8-27b")],
     }
 
@@ -51,6 +51,7 @@ def test_qualify_retries_exactly_once_then_succeeds(monkeypatch):
         return _resp(answers[len(calls) - 1])
 
     monkeypatch.setattr(LLMClient, "_call_gemini", fake_gemini)
+    monkeypatch.setenv("QUALIFIER_PROVIDERS", "gemini:gemini-2.5-flash")  # chemin Gemini testé explicitement
     c = LLMClient()
     assert c.qualify("texte", "X", "niche") == VALID
     assert len(calls) == 2
@@ -65,6 +66,7 @@ def test_qualify_gives_up_after_single_retry(monkeypatch):
         return _resp(json.dumps({**VALID, "score": "8"}))
 
     monkeypatch.setattr(LLMClient, "_call_gemini", fake_gemini)
+    monkeypatch.setenv("QUALIFIER_PROVIDERS", "gemini:gemini-2.5-flash")  # chemin Gemini testé explicitement
     c = LLMClient()
     assert c.qualify("texte", "X", "niche") is None
     assert len(calls) == 2
@@ -85,6 +87,7 @@ def test_gemini_call_uses_google_genai_with_response_schema(monkeypatch):
             self.models = FakeModels()
 
     monkeypatch.setattr(llm_client.genai, "Client", FakeClient)
+    monkeypatch.setenv("QUALIFIER_PROVIDERS", "gemini:gemini-2.5-flash")  # chemin Gemini testé explicitement
     c = LLMClient()
     assert c.qualify("Need an alternative to Notion", "X", "niche") == VALID
     assert seen["model"] == "gemini-2.5-flash"

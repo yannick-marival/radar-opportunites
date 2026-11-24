@@ -12,7 +12,7 @@ import scrapers
 from tests.test_llm_client import VALID
 
 M = 1_000_000
-Q1, Q2 = "alternative à", "alternative to"
+Q1, Q2 = "automate", "automation"  # deux premières requêtes de la rotation
 
 
 class FakeDDGS:
@@ -23,7 +23,7 @@ class FakeDDGS:
         return False
 
     def text(self, query, **kwargs):
-        if Q2 in query:   # 'alternative to': 3 résultats dont 1 sans /status/
+        if Q2 in query:   # 'automation': 3 résultats dont 1 sans /status/
             return [{"href": "https://x.com/a/status/1861234567890123401", "body": "OUI any alternative to Notion?"},
                     {"href": "https://x.com/b/status/1861234567890123402", "body": "NON we built an alternative to X"},
                     {"href": "https://x.com/c", "body": "profil"}]
@@ -32,6 +32,8 @@ class FakeDDGS:
 
 def test_per_query_report(monkeypatch, capsys):
     monkeypatch.setattr(config, "MAX_QUERIES_PER_RUN", 2)
+    monkeypatch.setattr(config, "ENABLED_PLATFORMS", {"x"})
+    monkeypatch.setenv("QUALIFIER_PROVIDERS", "gemini:gemini-2.5-flash")  # simulé par _call_gemini
     monkeypatch.setattr(scrapers, "DDGS", lambda: FakeDDGS())
 
     def fake_post(url, json=None, headers=None, timeout=None):
@@ -54,7 +56,7 @@ def test_per_query_report(monkeypatch, capsys):
     out = capsys.readouterr().out
 
     # FILTER gpt-oss-20b: 1M tokens d'entrée = 0.075 $ par appel; AUDITOR qwen: 0.80 $
-    # DDG / tweets / FILTER / qualifiés / à vérifier / alertes / coût
-    assert f"'{Q1}': 1 / 1 / 1 / 0 / 0 / 0 / $0.075000" in out
-    assert f"'{Q2}': 3 / 2 / 2 / 1 / 0 / 1 / $0.950000" in out
+    # DDG / tweets / Reddit / HN / FILTER / qualifiés / à vérifier / alertes / coût
+    assert f"'{Q1}': 1 / 1 / 0 / 0 / 1 / 0 / 0 / 0 / $0.075000" in out
+    assert f"'{Q2}': 3 / 2 / 0 / 0 / 2 / 1 / 0 / 1 / $0.950000" in out
     assert "Coût LLM total du passage: $1.025000" in out

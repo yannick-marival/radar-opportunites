@@ -1,4 +1,4 @@
-"""Mode X uniquement: TikTok et Instagram désactivés par config, code conservé."""
+"""Plateformes: X, Reddit et Hacker News par défaut; TikTok et Instagram désactivés, code conservé."""
 import config
 import radar
 import scrapers
@@ -18,8 +18,11 @@ def _install_spies(monkeypatch):
     return calls
 
 
-def test_default_is_x_only():
-    assert config.ENABLED_PLATFORMS == {"x"}
+def test_default_platforms_are_x_reddit_hn():
+    assert config.parse_platforms(None) == {"x", "reddit", "hn"}
+    assert config.parse_platforms("") == {"x", "reddit", "hn"}
+    assert config.parse_platforms(" X, Reddit ") == {"x", "reddit"}
+    assert not {"tiktok", "instagram"} & config.parse_platforms(None)
 
 
 def test_x_only_never_calls_tiktok_or_instagram(monkeypatch):

@@ -52,6 +52,7 @@ def test_unreadable_filter_answer_does_not_mark_post_seen(monkeypatch, content):
 @pytest.mark.parametrize("content", ["", "pas du json", '{"score": "8"}'])
 def test_unreadable_qualifier_answer_does_not_mark_post_seen(monkeypatch, content):
     database.init_database()
+    monkeypatch.setenv("QUALIFIER_PROVIDERS", "gemini:gemini-2.5-flash")  # la réponse simulée est bien lue
     monkeypatch.setattr(LLMClient, "filter", lambda self, text: True)
     monkeypatch.setattr(LLMClient, "_call_gemini",
                         lambda self, *a, **k: llm_client.LLMResponse(content, "m", "gemini", 0, 0.0))

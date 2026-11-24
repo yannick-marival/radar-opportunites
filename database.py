@@ -2,6 +2,7 @@
 Gestion de la base de données SQLite thread-safe avec WAL mode.
 """
 import math
+import json
 import sqlite3
 import threading
 from datetime import datetime

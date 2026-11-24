@@ -136,6 +136,8 @@ HTML_TEMPLATE = """
                     <option value="TikTok">TikTok</option>
                     <option value="Instagram">Instagram</option>
                     <option value="X">X/Twitter</option>
+                    <option value="Reddit">Reddit</option>
+                    <option value="HN">Hacker News</option>
                 </select>
                 <select id="filterStatus" class="bg-dark-bg border border-dark-border rounded px-4 py-2 text-gray-100">
                     <option value="">Tous les statuts</option>
@@ -179,6 +181,8 @@ HTML_TEMPLATE = """
                             <span class="px-3 py-1 rounded-full text-sm font-medium
                                 {% if opp.platform == 'TikTok' %}bg-pink-900 text-pink-200
                                 {% elif opp.platform == 'Instagram' %}bg-purple-900 text-purple-200
+                                {% elif opp.platform == 'Reddit' %}bg-orange-900 text-orange-200
+                                {% elif opp.platform == 'HN' %}bg-amber-900 text-amber-200
                                 {% else %}bg-blue-900 text-blue-200{% endif %}">
                                 {{ opp.platform }}
                             </span>
