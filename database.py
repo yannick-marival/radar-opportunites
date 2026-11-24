@@ -145,6 +145,37 @@ def init_database():
         conn.execute("CREATE INDEX IF NOT EXISTS idx_notified ON opportunities(notified)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_created_at ON opportunities(created_at)")
 
+        # Pipeline e-commerce (produits viraux TikTok). Pas d'auteur ni de
+        # commentaire stocké (NLPD): seulement la légende, l'analyse et le lien.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS ecommerce_products (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                external_id TEXT UNIQUE NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                platform TEXT NOT NULL,
+                url TEXT NOT NULL,
+                caption TEXT NOT NULL,
+                buy_signals INTEGER NOT NULL,
+                score INTEGER NOT NULL,
+                product_name TEXT NOT NULL,
+                demand_proof TEXT NOT NULL,
+                margin_potential TEXT NOT NULL,
+                marketing_angle TEXT NOT NULL,
+                search_keywords TEXT NOT NULL,
+                video_hook TEXT NOT NULL,
+                risks TEXT NOT NULL
+            )
+        """)
+        # Migrations sûres: chaque colonne est ajoutée seulement si elle manque
+        for column in ("notified_at DATETIME", "category TEXT NOT NULL DEFAULT ''",
+                       "likes INTEGER", "comment_count INTEGER", "comment_ratio REAL",
+                       "emerging INTEGER NOT NULL DEFAULT 0",
+                       "feedback TEXT", "feedback_at DATETIME"):
+            try:
+                conn.execute(f"ALTER TABLE ecommerce_products ADD COLUMN {column}")
+            except sqlite3.OperationalError:
+                pass
+
         # Purge automatique des opportunités anciennes (NLPD compliance)
         purge_old_opportunities(conn)
 
@@ -373,7 +404,98 @@ def purge_old_opportunities(conn=None):
     if deleted > 0:
         print(f"🗑️ Purge automatique: {deleted} opportunité(s) supprimée(s) (>90 jours)")
     conn.execute("DELETE FROM seen_posts WHERE first_seen < datetime('now', '-90 days')")
+    try:
+        conn.execute("DELETE FROM ecommerce_products WHERE created_at < datetime('now', '-90 days')")
+    except sqlite3.OperationalError:
+        pass  # table pas encore créée (première initialisation)
     return deleted
+
+
+def product_exists(external_id: str) -> bool:
+    """Produit e-commerce déjà stocké (déduplication)."""
+    with get_db() as conn:
+        return conn.execute("SELECT 1 FROM ecommerce_products WHERE external_id = ? LIMIT 1",
+                            (external_id,)).fetchone() is not None
+
+
+def insert_product(product: Dict[str, Any]) -> Optional[int]:
+    """Stocke un produit analysé; None s'il existe déjà (même external_id)."""
+    if product_exists(product["external_id"]):
+        return None
+    with get_db() as conn:
+        cursor = conn.execute("""
+            INSERT INTO ecommerce_products (
+                external_id, platform, url, caption, buy_signals, score, product_name,
+                demand_proof, margin_potential, marketing_angle, search_keywords, video_hook, risks,
+                category, likes, comment_count, comment_ratio, emerging
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            product["external_id"], product["platform"], product["url"], product["caption"],
+            product["buy_signals"], product["score"], product["product_name"], product["demand_proof"],
+            product["margin_potential"], product["marketing_angle"],
+            json.dumps(product["search_keywords"], ensure_ascii=False), product["video_hook"],
+            product["risks"], product.get("category") or "", product.get("likes"),
+            product.get("comment_count"), product.get("comment_ratio"), int(bool(product.get("emerging"))),
+        ))
+        conn.commit()
+        return cursor.lastrowid
+
+
+def products_to_notify(min_score: int) -> List[Dict[str, Any]]:
+    """Produits notés >= min_score et jamais notifiés (notified_at vide)."""
+    with get_db() as conn:
+        rows = conn.execute("""
+            SELECT * FROM ecommerce_products
+            WHERE score >= ? AND notified_at IS NULL
+            ORDER BY score DESC, id
+        """, (min_score,)).fetchall()
+    products = []
+    for row in rows:
+        product = dict(row)
+        product["search_keywords"] = json.loads(product["search_keywords"] or "[]")
+        products.append(product)
+    return products
+
+
+def mark_product_notified(product_id: int):
+    """Marque un produit comme notifié (seulement après un OK de Telegram)."""
+    with get_db() as conn:
+        conn.execute("UPDATE ecommerce_products SET notified_at = datetime('now') WHERE id = ?",
+                     (product_id,))
+        conn.commit()
+
+
+FEEDBACK_VALUES = ("approved", "rejected")
+
+
+def set_product_feedback(product_id: int, verdict: str) -> bool:
+    """Verdict de l'utilisateur (boutons Telegram « ✅ Pépite » / « ❌ Rejeter »).
+    Le dernier clic l'emporte. False si le verdict est inconnu ou le produit absent."""
+    if verdict not in FEEDBACK_VALUES:
+        return False
+    with get_db() as conn:
+        cursor = conn.execute(
+            "UPDATE ecommerce_products SET feedback = ?, feedback_at = datetime('now') WHERE id = ?",
+            (verdict, product_id))
+        conn.commit()
+        return cursor.rowcount == 1
+
+
+def recent_rejected_products(limit: int) -> List[Dict[str, Any]]:
+    """Derniers produits marqués « rejected » (plus récent d'abord), pour le QUALIFIER."""
+    with get_db() as conn:
+        rows = conn.execute("""
+            SELECT product_name, category, search_keywords FROM ecommerce_products
+            WHERE feedback = 'rejected'
+            ORDER BY feedback_at DESC, id DESC
+            LIMIT ?
+        """, (limit,)).fetchall()
+    products = []
+    for row in rows:
+        product = dict(row)
+        product["search_keywords"] = json.loads(product["search_keywords"] or "[]")
+        products.append(product)
+    return products
 
 
 def get_state(key: str, default: str = "0") -> str:

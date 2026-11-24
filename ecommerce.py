@@ -1,0 +1,331 @@
+"""
+Pipeline e-commerce: détection de produits viraux sur TikTok (radar.py --ecommerce).
+
+1. Collecte: UN run de l'Actor Apify config.APIFY_TIKTOK_ACTOR_ID sur les
+   hashtags config.ECOMMERCE_HASHTAGS, au plus 15 commentaires par vidéo, sans
+   téléchargement de vidéo ni de couverture, plafond de facturation
+   config.ECOMMERCE_MAX_CHARGE_USD (0,15 $) par run.
+2. Pré-filtre Python, AVANT tout appel IA (gratuit):
+   - déjà vu ou déjà stocké dans leads.db -> ignoré;
+   - vidéo de plus de 7 jours -> ignorée;
+   - moins de 2 occurrences de signaux d'achat (légende + commentaires) -> ignorée.
+   Score de vélocité: les vidéos de moins de 72 h, à plus de 1,5 % de commentaires par
+   like et entre 2 000 et 50 000 likes (tendance naissante, avant saturation) passent
+   en tête, puis les autres par taux de commentaires décroissant.
+3. Analyse de rentabilité et de risques par le QUALIFIER (LLMClient.qualify_product),
+   avec les 5 derniers produits rejetés sur Telegram comme exemples négatifs.
+4. Stockage (table ecommerce_products) puis fiche Telegram si score >= 8, une seule fois,
+   avec un lien d'affiliation (affiliate_matcher) et les boutons « ✅ Pépite » / « ❌ Rejeter ».
+   Les clics sont lus au début du passage suivant (getUpdates, ecommerce_telegram.poll_feedback).
+
+NLPD: ni pseudo d'auteur ni pseudo de commentateur n'est envoyé au LLM ni stocké;
+seuls la légende, le texte des commentaires (envoyé au LLM, jamais stocké) et le lien
+de la vidéo sont utilisés.
+"""
+import os
+import re
+import tempfile
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Any, Dict, List, Optional
+
+import config
+import database
+import ecommerce_telegram
+import scrapers
+from llm_client import LLMClient, UnpricedModelError
+
+MAX_LLM_CHARS = 2500
+
+
+# --- Collecte TikTok ----------------------------------------------------------
+
+def tiktok_input() -> Dict[str, Any]:
+    """Input économique de l'Actor TikTok (noms de champs de sa page publique)."""
+    return {
+        "hashtags": list(config.ECOMMERCE_HASHTAGS),
+        "resultsPerPage": config.ECOMMERCE_RESULTS_PER_HASHTAG,
+        "commentsPerPost": config.ECOMMERCE_MAX_COMMENTS,
+        "shouldDownloadVideos": False,
+        "shouldDownloadCovers": False,
+        "shouldDownloadSlideshowImages": False,
+        "shouldDownloadAvatars": False,
+        "shouldDownloadMusicCovers": False,
+        "downloadSubtitlesOptions": "NEVER_DOWNLOAD_SUBTITLES",
+        "scrapeRelatedVideos": False,
+        "proxyCountryCode": "None",
+    }
+
+
+_DATASET_RE = re.compile(r"/datasets/([A-Za-z0-9~_-]+)")
+_COMMENT_TEXT_KEYS = ("text", "comment", "commentText")
+_COMMENT_VIDEO_KEYS = ("videoWebUrl", "submittedVideoUrl", "awemeId", "aweme_id", "videoId", "postId")
+
+
+def comment_text(comment: Dict[str, Any]) -> str:
+    """Texte d'un commentaire (nom de champ non documenté par l'Actor: plusieurs essais)."""
+    for key in _COMMENT_TEXT_KEYS:
+        value = comment.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def _comments_by_video(client, videos: List[Dict[str, Any]]) -> Dict[str, List[str]]:
+    """Commentaires de chaque vidéo, lus dans le(s) dataset(s) commentsDatasetURL.
+    Dataset propre à une vidéo: tous ses commentaires lui reviennent. Dataset
+    partagé: un commentaire est rattaché à la vidéo dont l'id apparaît dans ses
+    champs de lien (videoWebUrl, awemeId...)."""
+    by_dataset: Dict[str, List[str]] = {}
+    for video in videos:
+        match = _DATASET_RE.search(str(video.get("commentsDatasetURL") or ""))
+        if match:
+            by_dataset.setdefault(match.group(1), []).append(str(video.get("id")))
+    comments: Dict[str, List[str]] = {}
+    for dataset_id, video_ids in by_dataset.items():
+        limit = config.ECOMMERCE_MAX_COMMENTS * len(video_ids)
+        items = list(client.dataset(dataset_id).list_items(limit=limit).items)
+        for item in items:
+            text = comment_text(item)
+            if not text:
+                continue
+            if len(video_ids) == 1:
+                owner = video_ids[0]
+            else:
+                links = " ".join(str(item.get(k) or "") for k in _COMMENT_VIDEO_KEYS)
+                owner = next((vid for vid in video_ids if vid and vid in links), None)
+            if owner and len(comments.setdefault(owner, [])) < config.ECOMMERCE_MAX_COMMENTS:
+                comments[owner].append(text)
+    return comments
+
+
+def video_datetime(video: Dict[str, Any]) -> Optional[datetime]:
+    """Date de publication: createTimeISO, sinon createTime (secondes Unix)."""
+    raw = str(video.get("createTimeISO") or "").strip()
+    if raw:
+        try:
+            when = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+        except ValueError:
+            pass
+    try:
+        return datetime.fromtimestamp(int(video.get("createTime")), tz=timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def normalize_video(video: Dict[str, Any], comments: List[str]) -> Optional[Dict[str, Any]]:
+    """Vidéo de l'Actor -> post du pipeline. Sans auteur (NLPD)."""
+    if video.get("errorCode") or video.get("isAd") or video.get("isSponsored"):
+        return None
+    video_id = str(video.get("id") or "").strip()
+    url = str(video.get("webVideoUrl") or "").strip()
+    if not video_id.isdigit() or not url:
+        return None
+    when = video_datetime(video)
+    return {
+        "id": f"tiktok:{video_id}",
+        "platform": "TikTok",
+        "url": url.split("?")[0],
+        "caption": scrapers.html_to_text(video.get("text") or ""),
+        "comments": [scrapers.html_to_text(c) for c in comments[:config.ECOMMERCE_MAX_COMMENTS]],
+        "created_at": when.isoformat() if when else "",
+        "created": when,
+        "plays": video.get("playCount") or 0,
+        "likes": _count(video.get("diggCount")),
+        "comment_count": _count(video.get("commentCount")),
+    }
+
+
+def _count(value: Any) -> int:
+    try:
+        return max(int(value), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def velocity(post: Dict[str, Any], now: Optional[datetime] = None) -> Dict[str, Any]:
+    """Score de vélocité (gratuit, avant IA): âge en heures, ratio commentaires / likes,
+    et tendance naissante (< 72 h, ratio > 1,5 %, 2 000 à 50 000 likes)."""
+    now = now or datetime.now(timezone.utc)
+    likes, comments = _count(post.get("likes")), _count(post.get("comment_count"))
+    ratio = comments / likes if likes else 0.0
+    created = post.get("created")
+    age_hours = (now - created).total_seconds() / 3600 if created else None
+    emerging = (age_hours is not None and age_hours < config.ECOMMERCE_EMERGING_MAX_AGE_HOURS
+                and ratio > config.ECOMMERCE_EMERGING_MIN_COMMENT_RATIO
+                and config.ECOMMERCE_EMERGING_MIN_LIKES <= likes <= config.ECOMMERCE_EMERGING_MAX_LIKES)
+    return {"likes": likes, "comment_count": comments, "comment_ratio": round(ratio, 4),
+            "age_hours": round(age_hours, 1) if age_hours is not None else None, "emerging": emerging}
+
+
+def collect_tiktok() -> List[Dict[str, Any]]:
+    """UN run Apify TikTok. Sans token ou en cas d'erreur: avertissement et []."""
+    if not config.APIFY_TOKEN:
+        print("  ⚠️ TikTok (Apify): APIFY_API_TOKEN absent, collecte ignorée")
+        return []
+    hashtags = config.ECOMMERCE_HASHTAGS
+    max_items = len(hashtags) * config.ECOMMERCE_RESULTS_PER_HASHTAG
+    print(f"  🎵 TikTok (Apify {config.APIFY_TIKTOK_ACTOR_ID}): {len(hashtags)} hashtag(s), "
+          f"{config.ECOMMERCE_RESULTS_PER_HASHTAG} vidéos et {config.ECOMMERCE_MAX_COMMENTS} commentaires "
+          f"max par vidéo, plafond {config.ECOMMERCE_MAX_CHARGE_USD} $...")
+    try:
+        client = scrapers.ApifyClient(config.APIFY_TOKEN)
+        run = client.actor(config.APIFY_TIKTOK_ACTOR_ID).call(
+            run_input=tiktok_input(),
+            max_items=max_items,
+            max_total_charge_usd=Decimal(str(config.ECOMMERCE_MAX_CHARGE_USD)),
+            timeout_secs=config.ECOMMERCE_TIMEOUT_SECS,
+            wait_secs=config.ECOMMERCE_TIMEOUT_SECS + 30,
+            logger=None,
+        )
+        if not run:
+            print("  ⚠️ TikTok (Apify): aucun run renvoyé")
+            return []
+        if run.get("status") != "SUCCEEDED":
+            print(f"  ⚠️ TikTok (Apify): run terminé avec le statut {run.get('status')}")
+            return []
+        videos = list(client.dataset(run["defaultDatasetId"]).list_items(limit=max_items).items)
+        comments = _comments_by_video(client, videos)
+    except Exception as e:
+        print(f"  ⚠️ TikTok (Apify): erreur {scrapers._error_text(e)}, collecte ignorée")
+        return []
+    posts = [p for p in (normalize_video(v, comments.get(str(v.get("id")), [])) for v in videos) if p]
+    with_comments = sum(1 for p in posts if p["comments"])
+    print(f"  ✅ TikTok (Apify): {len(videos)} élément(s), {len(posts)} vidéo(s) exploitable(s), "
+          f"{with_comments} avec commentaires")
+    return posts
+
+
+# --- Pré-filtre Python --------------------------------------------------------
+
+def _signals_re() -> re.Pattern:
+    # Le plus long d'abord: « where to buy » compte une fois, pas aussi comme « buy ».
+    signals = sorted(config.ECOMMERCE_BUY_SIGNALS, key=len, reverse=True)
+    return re.compile(r"(?<!\w)(?:" + "|".join(re.escape(s) for s in signals) + r")(?:s|es)?(?!\w)",
+                      re.IGNORECASE)
+
+
+def count_buy_signals(caption: str, comments: List[str]) -> int:
+    """Occurrences de signaux d'achat dans la légende et les commentaires."""
+    text = "\n".join([caption or "", *(comments or [])]).replace("’", "'")
+    return len(_signals_re().findall(text))
+
+
+def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+    """Garde seulement les vidéos jamais vues, de moins de 7 jours, avec au moins
+    2 signaux d'achat. Aucun appel IA ici."""
+    now = now or datetime.now(timezone.utc)
+    oldest = now - timedelta(days=config.ECOMMERCE_MAX_AGE_DAYS)
+    kept, counts, seen_ids = [], {"vu": 0, "ancien": 0, "signaux": 0}, set()
+    for post in posts:
+        if post["id"] in seen_ids or database.is_seen(post["id"]) or database.product_exists(post["id"]):
+            counts["vu"] += 1
+            continue
+        seen_ids.add(post["id"])
+        if not post.get("created") or post["created"] < oldest:
+            counts["ancien"] += 1
+            continue
+        signals = count_buy_signals(post["caption"], post["comments"])
+        if signals < config.ECOMMERCE_MIN_SIGNALS:
+            counts["signaux"] += 1
+            continue
+        kept.append({**post, **velocity(post, now), "buy_signals": signals})
+    # Tendances naissantes d'abord, puis taux de commentaires décroissant (tri stable)
+    kept.sort(key=lambda p: (not p["emerging"], -p["comment_ratio"]))
+    emerging = sum(1 for p in kept if p["emerging"])
+    print(f"  🧹 Pré-filtre: {len(kept)} retenue(s) sur {len(posts)} — déjà vues: {counts['vu']}, "
+          f"plus de {config.ECOMMERCE_MAX_AGE_DAYS} jours: {counts['ancien']}, "
+          f"moins de {config.ECOMMERCE_MIN_SIGNALS} signaux d'achat: {counts['signaux']}")
+    print(f"  🚀 Vélocité: {emerging} tendance(s) naissante(s) (< {config.ECOMMERCE_EMERGING_MAX_AGE_HOURS} h, "
+          f"> {config.ECOMMERCE_EMERGING_MIN_COMMENT_RATIO:.1%} de commentaires par like, "
+          f"{config.ECOMMERCE_EMERGING_MIN_LIKES}-{config.ECOMMERCE_EMERGING_MAX_LIKES} likes), analysée(s) en premier")
+    return kept
+
+
+def llm_text(post: Dict[str, Any]) -> str:
+    comments = "\n".join(f"- {c}" for c in post["comments"] if c) or "(aucun commentaire)"
+    return scrapers.truncate_text(f"LÉGENDE:\n{post['caption'] or '(vide)'}\n\nCOMMENTAIRES:\n{comments}",
+                                  MAX_LLM_CHARS)
+
+
+# --- Analyse, stockage, notification ------------------------------------------
+
+def demo_posts(now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+    """Vidéos de démonstration pour --ecommerce --dry-run (aucun appel réseau)."""
+    now = now or datetime.now(timezone.utc)
+    return [
+        {"id": "tiktok:9000000000000000001", "platform": "TikTok",
+         "url": "https://www.tiktok.com/@demo/video/9000000000000000001",
+         "caption": "This magnetic cable organizer saved my desk #tiktokmademebuyit",
+         "comments": ["link please!", "where to buy this?", "need this", "price?"],
+         "created": now - timedelta(days=1), "created_at": "", "plays": 120000,
+         "likes": 8000, "comment_count": 240},
+        {"id": "tiktok:9000000000000000002", "platform": "TikTok",
+         "url": "https://www.tiktok.com/@demo/video/9000000000000000002",
+         "caption": "My morning routine", "comments": ["so cute", "love it"],
+         "created": now - timedelta(days=2), "created_at": "", "plays": 5000,
+         "likes": 300, "comment_count": 2},
+    ]
+
+
+def demo_analysis(post: Dict[str, Any]) -> Dict[str, Any]:
+    return {**ecommerce_telegram.DEMO_PRODUCT, "score": 9, "url": post["url"]}
+
+
+def run_ecommerce(dry_run: bool = False) -> Dict[str, int]:
+    """Un passage du pipeline e-commerce. En dry-run: vidéos de démo, aucun appel
+    (ni Apify, ni LLM, ni Telegram) et base temporaire: leads.db n'est pas touché."""
+    if not dry_run:
+        return _run_ecommerce(dry_run=False)
+    real_db_path = config.DB_PATH
+    with tempfile.TemporaryDirectory(prefix="ecommerce-dry-run-") as tmpdir:
+        config.DB_PATH = os.path.join(tmpdir, "dry_run_leads.db")
+        try:
+            return _run_ecommerce(dry_run=True)
+        finally:
+            database.close_connection()
+            config.DB_PATH = real_db_path
+
+
+def _run_ecommerce(dry_run: bool) -> Dict[str, int]:
+    print("🛍️ PIPELINE E-COMMERCE (produits viraux TikTok)"
+          + (" — DRY-RUN: démo, aucun appel d'API, base temporaire" if dry_run else ""))
+    client = None
+    if not dry_run:
+        try:
+            client = LLMClient()
+        except UnpricedModelError as e:
+            print(f"❌ Démarrage refusé: {e}")
+            raise SystemExit(1)
+    database.init_database()
+    # Clics « ✅ Pépite » / « ❌ Rejeter » depuis le dernier passage (aucun appel en dry-run)
+    ecommerce_telegram.poll_feedback(dry_run=dry_run)
+    rejected = database.recent_rejected_products(config.ECOMMERCE_REJECTED_EXAMPLES)
+    if rejected:
+        print(f"  🧠 {len(rejected)} produit(s) rejeté(s) montré(s) au QUALIFIER comme exemples négatifs")
+
+    posts = demo_posts() if dry_run else collect_tiktok()
+    candidates = prefilter(posts)
+    stats = {"collected": len(posts), "candidates": len(candidates), "analysed": 0, "stored": 0,
+             "notified": 0}
+
+    for post in candidates:
+        analysis = demo_analysis(post) if dry_run else client.qualify_product(llm_text(post), rejected)
+        if analysis is None:
+            continue  # échec (fail closed): pas marqué vu, réessayé au prochain passage
+        stats["analysed"] += 1
+        product = {**analysis, "external_id": post["id"], "platform": post["platform"], "url": post["url"],
+                   "caption": post["caption"][:1500], "buy_signals": post["buy_signals"],
+                   "likes": post["likes"], "comment_count": post["comment_count"],
+                   "comment_ratio": post["comment_ratio"], "emerging": post["emerging"]}
+        if database.insert_product(product):
+            stats["stored"] += 1
+        database.mark_seen(post["id"], "ecommerce_analysed", f"score {analysis['score']}/10")
+
+    stats["notified"] = ecommerce_telegram.notify_products(dry_run=dry_run)
+    cost = 0.0 if dry_run else client.total_cost
+    print(f"📊 E-commerce: {stats['collected']} vidéo(s) collectée(s), {stats['candidates']} après pré-filtre, "
+          f"{stats['analysed']} analysée(s), {stats['stored']} stockée(s), {stats['notified']} fiche(s) "
+          f"Telegram envoyée(s), coût LLM ${cost:.6f}")
+    return stats

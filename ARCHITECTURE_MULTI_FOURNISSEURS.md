@@ -48,6 +48,12 @@ Modèles vérifiés auprès des API le 2026-11-23 (Groq liste `openai/gpt-oss-20
 
 ---
 
+## Pipeline e-commerce (`radar.py --ecommerce`)
+
+Même client LLM et même rôle QUALIFIER (`groq:openai/gpt-oss-120b` par défaut), autre prompt et autre schéma (`product_system_prompt`, `ProductQualification`) : note de rentabilité de 1 à 10 (preuve d'achat, valeur perçue, risques e-commerce), champs `product_name`, `demand_proof`, `margin_potential`, `marketing_angle`, `search_keywords` (3), `video_hook`, `risks`. Validation stricte, Markdown refusé, un seul nouvel essai par fournisseur, plafond `MAX_COST_PER_RUN`. Le FILTER et l'AUDITOR ne sont pas utilisés : le pré-filtre Python (2 signaux d'achat au moins) les remplace. Fiche Telegram si score ≥ 8 (voir README).
+
+---
+
 ## Configuration (`.env`)
 
 ```bash

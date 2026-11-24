@@ -86,6 +86,26 @@ python radar.py --explain
 
 Vraie collecte (toutes les requêtes, sans rotation) et vrai FILTER, puis pour chaque post : âge, 200 premiers caractères et verdict avec une justification d'une ligne demandée au modèle. Rien n'est écrit (ni `leads.db`, ni `seen_posts`, ni rotation), rien n'est envoyé sur Telegram, ni pseudo ni lien n'est affiché. Refusé en CI / GitHub Actions.
 
+### Pipeline e-commerce : produits viraux TikTok
+
+```bash
+python radar.py --test-telegram        # fiche de démonstration sur Telegram (ni Apify, ni leads.db)
+python radar.py --ecommerce --dry-run  # démo complète, aucun appel d'API, base temporaire
+python radar.py --ecommerce            # vrai passage (Apify TikTok + Groq + Telegram)
+```
+
+Pipeline séparé du radar freelance (`ecommerce.py`, `ecommerce_telegram.py`, table `ecommerce_products`) :
+
+1. **Collecte** : un seul run de l'Actor `APIFY_TIKTOK_ACTOR_ID` (défaut `clockworks/tiktok-scraper`) sur `ECOMMERCE_HASHTAGS`, 10 vidéos par hashtag, au plus 15 commentaires par vidéo (`commentsPerPost`), aucun téléchargement (vidéos, couvertures, sous-titres), plafond de facturation **0,15 $ par run** (`max_total_charge_usd`). Sans `APIFY_API_TOKEN` ou en cas d'erreur Apify : avertissement, rien n'est analysé.
+2. **Pré-filtre Python, avant tout appel IA** : vidéo déjà vue ou déjà stockée dans `leads.db` → ignorée ; vidéo de plus de 7 jours (date `createTimeISO`) → ignorée ; moins de **2 occurrences** de signaux d'achat dans la légende et les commentaires (`link`, `where to buy`, `buy`, `price`, `amazon`, `lien`, `acheter`, `prix`, `need this`, `want`, insensible à la casse, pluriels compris) → ignorée. Le filtre de date côté Actor (`oldestPostDateUnified`) est une option facturée documentée pour les profils : il n'est pas utilisé, les vidéos anciennes sont écartées en Python.
+   **Score de vélocité** (gratuit, sur `diggCount` et `commentCount` de l'Actor) : une vidéo de **moins de 72 h**, à **plus de 1,5 %** de commentaires par like et entre **2 000 et 50 000 likes** est une tendance naissante (avant saturation) : elle passe en tête de l'analyse, puis les autres par taux de commentaires décroissant. La vélocité trie, elle ne remplace pas le minimum de 2 signaux d'achat.
+3. **Analyse de rentabilité et de risques** (QUALIFIER, défaut `groq:openai/gpt-oss-120b`) : note de 1 à 10 selon la preuve d'achat en commentaires, la valeur perçue (effet wahou, problème résolu) et l'absence de risque. Contrefaçons et marques protégées, produits médicaux et compléments, cosmétiques, gadgets électriques dangereux et objets très fragiles : note de 1 à 3. JSON strict, texte brut (un `**` ou ` ``` ` est refusé : un nouvel essai, puis fournisseur suivant) : `score`, `product_name`, `demand_proof`, `margin_potential` (« Faible », « Moyen » ou « Élevé » + fourchette prudente), `marketing_angle`, `search_keywords` (exactement 3, en anglais), `video_hook` (anglais), `risks`, et `category` (facultative, sert aux liens d'affiliation). **Apprentissage** : les 5 derniers produits marqués « ❌ Rejeter » sur Telegram sont ajoutés au prompt comme exemples négatifs (un produit très proche est noté 4 au maximum). Un échec n'est pas marqué vu : la vidéo est réessayée au passage suivant.
+4. **Fiche Telegram** (`ecommerce_telegram.py`, API HTTP officielle via `urllib`, aucune dépendance) seulement si **score ≥ 8** et jamais notifiée (colonne `notified_at`, remplie seulement si Telegram répond OK). La fiche contient la vidéo source et des liens de recherche encodés vers AliExpress (`/wholesale?SearchText=…`) et Amazon (`/s?k=…`) pour chaque mot-clé. Token ou chat_id absent, erreur réseau ou refus : avertissement, sans plantage ; HTTP 403 = envoyez `/start` à votre bot. Espaces et guillemets autour des valeurs du `.env` sont tolérés ; le token n'apparaît jamais dans les logs.
+5. **Lien affilié prêt à partager** (`affiliate_matcher.py`) : le nom, la catégorie et les mots-clés du produit sont comparés, en minuscules et mot entier (« car » trouve « cars », pas « card »), aux règles de `affiliates.json` ; la première règle qui correspond donne l'URL et le label, sinon `default_showcase`. Le bloc donne deux appels à l'action à copier : « Link in bio » pour TikTok / Reels, réponse utile puis lien vitrine pour Reddit / X, jamais de lien Amazon brut en DM ou en commentaire. Les liens de recherche AliExpress / Amazon restent dans la fiche. `affiliates.json` contient vos liens personnels : il est **ignoré par git**. Pour démarrer : `cp affiliates.example.json affiliates.json`, puis remplacez les URL. Sans `affiliates.json`, le modèle est utilisé et ses liens sont signalés « lien de démonstration » ; sans aucun des deux, pas de bloc affilié, sans plantage.
+6. **Boutons « ✅ Pépite » / « ❌ Rejeter »** sous chaque fiche. Au début de chaque passage `--ecommerce`, **un seul appel `getUpdates`** (API Bot gratuite, long polling d'1 s) lit les clics depuis le passage précédent et enregistre `feedback = 'approved' | 'rejected'` dans `leads.db` (le dernier clic l'emporte ; seuls les clics venant de `TELEGRAM_CHAT_ID` comptent ; l'offset est gardé dans la table `state`). Aucun appel en `--dry-run`. Limites : Telegram ne garde les clics que **24 h** (lancez le pipeline au moins une fois par jour pour ne pas en perdre) ; le bouton tourne quelques secondes après le clic, puisque le clic n'est lu qu'au passage suivant ; `getUpdates` est impossible si un webhook est actif sur le bot (HTTP 409, expliqué dans le log).
+
+NLPD : ni pseudo d'auteur ni pseudo de commentateur n'est envoyé au LLM ni stocké ; le texte des commentaires est envoyé au LLM mais jamais stocké ; le lien de la vidéo (qui contient le pseudo de l'auteur) est stocké et envoyé sur Telegram. Purge après 90 jours.
+
 ### 5. Tableau de bord
 
 ```bash
@@ -110,6 +130,10 @@ radar-opportunites/
 ├── scrapers.py            # Collecte X (DuckDuckGo, Apify), TikTok/Instagram conservés
 ├── database.py            # SQLite (WAL), opportunités, seen_posts, alertes
 ├── notifier.py            # Alertes Telegram
+├── ecommerce.py           # Pipeline produits viraux TikTok (--ecommerce)
+├── ecommerce_telegram.py  # Fiches produit Telegram (--test-telegram), feedback getUpdates
+├── affiliate_matcher.py   # Liens d'affiliation (affiliates.json, ignoré par git)
+├── affiliates.example.json # Modèle de règles d'affiliation
 ├── radar.py               # Orchestrateur
 ├── dashboard.py           # CRM Flask
 ├── tests/                 # Tests (base temporaire, réseau bloqué) + mutation_check.py

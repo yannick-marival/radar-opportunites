@@ -136,5 +136,37 @@ COLLECTION_LIMITS = {
     "hn": 30,  # 30 Ask HN ou commentaires par requête
 }
 
+# ---------------------------------------------------------------------------
+# Pipeline e-commerce (produits viraux TikTok): radar.py --ecommerce
+# ---------------------------------------------------------------------------
+APIFY_TIKTOK_ACTOR_ID = os.getenv("APIFY_TIKTOK_ACTOR_ID") or "clockworks/tiktok-scraper"
+ECOMMERCE_HASHTAGS = [
+    h.strip().lstrip("#") for h in (os.getenv("ECOMMERCE_HASHTAGS")
+                                    or "tiktokmademebuyit,amazonfinds,founditonamazon,viralproducts").split(",")
+    if h.strip()
+]
+ECOMMERCE_RESULTS_PER_HASHTAG = int(os.getenv("ECOMMERCE_RESULTS_PER_HASHTAG") or "10")
+ECOMMERCE_MAX_COMMENTS = 15          # commentsPerPost de l'Actor (maxComments)
+ECOMMERCE_MAX_AGE_DAYS = 7           # posts de moins de 7 jours (filtre Python sur createTimeISO)
+ECOMMERCE_MAX_CHARGE_USD = float(os.getenv("ECOMMERCE_MAX_CHARGE_USD") or "0.15")  # plafond par run
+ECOMMERCE_TIMEOUT_SECS = int(os.getenv("ECOMMERCE_TIMEOUT_SECS") or "300")
+ECOMMERCE_MIN_SIGNALS = 2            # occurrences de signaux d'achat exigées avant tout appel IA
+ECOMMERCE_ALERT_SCORE = 8            # alerte Telegram seulement si score >= 8
+# Signaux d'achat cherchés dans la légende et les commentaires (insensible à la casse)
+ECOMMERCE_BUY_SIGNALS = ["where to buy", "need this", "link", "buy", "price", "amazon",
+                         "lien", "acheter", "prix", "want"]
+# Score de vélocité (pré-filtre mathématique, avant IA): une vidéo récente au fort taux
+# de commentaires mais aux likes encore modérés est une tendance naissante, analysée en premier.
+ECOMMERCE_EMERGING_MAX_AGE_HOURS = 72
+ECOMMERCE_EMERGING_MIN_COMMENT_RATIO = 0.015   # commentaires / likes > 1,5 %
+ECOMMERCE_EMERGING_MIN_LIKES = 2000
+ECOMMERCE_EMERGING_MAX_LIKES = 50000
+# Apprentissage: derniers produits rejetés (bouton « ❌ Rejeter ») montrés au QUALIFIER
+ECOMMERCE_REJECTED_EXAMPLES = 5
+ECOMMERCE_FEEDBACK_POLL_TIMEOUT = 1  # secondes de long polling getUpdates (court)
+# Liens d'affiliation: affiliates.json (personnel, ignoré par git), sinon le modèle
+AFFILIATES_PATH = os.getenv("AFFILIATES_PATH") or "affiliates.json"
+AFFILIATES_EXAMPLE_PATH = "affiliates.example.json"
+
 # Database
 DB_PATH = "leads.db"

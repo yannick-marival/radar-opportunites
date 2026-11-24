@@ -10,3 +10,6 @@ __pycache__/
 venv/
 *.log
 *.db.bak-*
+
+# Liens d'affiliation personnels (modèle commité: affiliates.example.json)
+affiliates.json

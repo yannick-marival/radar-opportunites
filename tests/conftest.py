@@ -2,7 +2,7 @@
 Fixtures communes.
 
 - Chaque test tourne sur une base SQLite temporaire (jamais le vrai leads.db).
-- Le réseau est bloqué: requests, DuckDuckGo, Apify et google-genai lèvent une erreur
+- Le réseau est bloqué: requests, urllib, DuckDuckGo, Apify et google-genai lèvent une erreur
   si un test oublie de les simuler.
 - En fin de session, on vérifie que le vrai leads.db n'a pas bougé.
 """
@@ -62,6 +62,9 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "TELEGRAM_BOT_TOKEN", "test-token")
     monkeypatch.setattr(config, "TELEGRAM_CHAT_ID", "42")
     monkeypatch.setattr(config, "APIFY_TOKEN", "")
+    # Jamais les vrais liens d'affiliation personnels: affiliates.json absent, modèle commité
+    monkeypatch.setattr(config, "AFFILIATES_PATH", str(tmp_path / "affiliates.json"))
+    monkeypatch.setattr(config, "AFFILIATES_EXAMPLE_PATH", os.path.join(ROOT, "affiliates.example.json"))
 
     db_path = str(tmp_path / "test_leads.db")
     monkeypatch.setattr(config, "DB_PATH", db_path)
@@ -77,6 +80,8 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(scrapers, "DDGS", _blocked)
     monkeypatch.setattr(scrapers, "ApifyClient", _blocked)  # jamais de run Apify payant
     scrapers.reset_run_stats()  # compteurs du passage propres à chaque test
+    import urllib.request
+    monkeypatch.setattr(urllib.request, "urlopen", _blocked)  # Telegram e-commerce (urllib)
     monkeypatch.setattr(config, "DDG_RETRY_PAUSE", 0)
     import llm_client
     monkeypatch.setattr(llm_client.genai, "Client", _blocked)

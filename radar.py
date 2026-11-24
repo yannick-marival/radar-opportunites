@@ -591,12 +591,35 @@ def main():
              "rien n'est écrit ni envoyé (jamais en CI)"
     )
 
+    parser.add_argument(
+        "--ecommerce",
+        action="store_true",
+        help="Pipeline e-commerce: produits viraux TikTok (Apify), pré-filtre des signaux d'achat, "
+             "analyse de rentabilité, fiche Telegram si score >= 8 (avec --dry-run: démo, aucun appel)"
+    )
+
+    parser.add_argument(
+        "--test-telegram",
+        action="store_true",
+        help="Envoie une fiche produit de démonstration sur Telegram (ni Apify, ni leads.db)"
+    )
+
     args = parser.parse_args()
     if args.explain and args.dry_run:
         parser.error("--explain et --dry-run ne se combinent pas")
+    if args.test_telegram and (args.dry_run or args.explain or args.ecommerce):
+        parser.error("--test-telegram s'utilise seul")
+    if args.ecommerce and args.explain:
+        parser.error("--ecommerce et --explain ne se combinent pas")
 
     try:
-        if args.explain:
+        if args.test_telegram:
+            import ecommerce_telegram
+            sys.exit(0 if ecommerce_telegram.send_test_card() else 1)
+        elif args.ecommerce:
+            import ecommerce
+            ecommerce.run_ecommerce(dry_run=args.dry_run)
+        elif args.explain:
             run_explain()
         else:
             run_radar(dry_run=args.dry_run)

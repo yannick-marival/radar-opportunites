@@ -1,0 +1,15 @@
+{
+  "default_showcase": "https://beacons.ai/votre-profil",
+  "rules": [
+    {
+      "keywords": ["car", "diffuser", "auto"],
+      "label": "Accessoires Auto",
+      "url": "https://beacons.ai/votre-profil#auto"
+    },
+    {
+      "keywords": ["automation", "n8n", "make", "workflow"],
+      "label": "Outils IA & Auto",
+      "url": "https://beacons.ai/votre-profil#tech"
+    }
+  ]
+}
