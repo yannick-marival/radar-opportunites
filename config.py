@@ -148,7 +148,12 @@ ECOMMERCE_HASHTAGS = [
 ECOMMERCE_RESULTS_PER_HASHTAG = int(os.getenv("ECOMMERCE_RESULTS_PER_HASHTAG") or "10")
 ECOMMERCE_MAX_COMMENTS = 15          # commentsPerPost de l'Actor (maxComments)
 ECOMMERCE_MAX_AGE_DAYS = 7           # posts de moins de 7 jours (filtre Python sur createTimeISO)
-ECOMMERCE_MAX_CHARGE_USD = float(os.getenv("ECOMMERCE_MAX_CHARGE_USD") or "0.15")  # plafond par run
+# Plafond de facturation Apify par run TikTok (max_total_charge_usd). L'API refuse moins de
+# 0,50 $ pour clockworks/tiktok-scraper (« Maximum cost per run is less than the allowed
+# minimum of $0.50 »). Le coût réel reste de quelques centimes: 10 vidéos par hashtag,
+# 15 commentaires par vidéo, aucun téléchargement.
+APIFY_ECOM_MIN_COST_USD = 0.50
+ECOMMERCE_MAX_CHARGE_USD = float(os.getenv("APIFY_ECOM_MAX_COST_USD") or "0.50")
 ECOMMERCE_TIMEOUT_SECS = int(os.getenv("ECOMMERCE_TIMEOUT_SECS") or "300")
 ECOMMERCE_MIN_SIGNALS = 2            # occurrences de signaux d'achat exigées avant tout appel IA
 ECOMMERCE_ALERT_SCORE = 8            # alerte Telegram seulement si score >= 8

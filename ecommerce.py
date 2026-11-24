@@ -4,7 +4,8 @@ Pipeline e-commerce: détection de produits viraux sur TikTok (radar.py --ecomme
 1. Collecte: UN run de l'Actor Apify config.APIFY_TIKTOK_ACTOR_ID sur les
    hashtags config.ECOMMERCE_HASHTAGS, au plus 15 commentaires par vidéo, sans
    téléchargement de vidéo ni de couverture, plafond de facturation
-   config.ECOMMERCE_MAX_CHARGE_USD (0,15 $) par run.
+   config.ECOMMERCE_MAX_CHARGE_USD (APIFY_ECOM_MAX_COST_USD, défaut 0,50 $, minimum
+   accepté par l'API Apify pour cet Actor) par run; coût réel: quelques centimes.
 2. Pré-filtre Python, AVANT tout appel IA (gratuit):
    - déjà vu ou déjà stocké dans leads.db -> ignoré;
    - vidéo de plus de 7 jours -> ignorée;
@@ -163,6 +164,13 @@ def collect_tiktok() -> List[Dict[str, Any]]:
     """UN run Apify TikTok. Sans token ou en cas d'erreur: avertissement et []."""
     if not config.APIFY_TOKEN:
         print("  ⚠️ TikTok (Apify): APIFY_API_TOKEN absent, collecte ignorée")
+        return []
+    if os.getenv("ECOMMERCE_MAX_CHARGE_USD"):
+        print("  ⚠️ TikTok (Apify): ECOMMERCE_MAX_CHARGE_USD est ignorée, utilisez APIFY_ECOM_MAX_COST_USD")
+    if config.ECOMMERCE_MAX_CHARGE_USD < config.APIFY_ECOM_MIN_COST_USD:
+        print(f"  ⚠️ TikTok (Apify): plafond {config.ECOMMERCE_MAX_CHARGE_USD} $ inférieur au minimum "
+              f"de {config.APIFY_ECOM_MIN_COST_USD} $ accepté par l'Actor, collecte ignorée "
+              f"(APIFY_ECOM_MAX_COST_USD)")
         return []
     hashtags = config.ECOMMERCE_HASHTAGS
     max_items = len(hashtags) * config.ECOMMERCE_RESULTS_PER_HASHTAG

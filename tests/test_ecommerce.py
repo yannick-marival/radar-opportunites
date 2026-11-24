@@ -142,7 +142,7 @@ def test_tiktok_actor_input_is_economical(apify):
         "scrapeRelatedVideos": False,
         "proxyCountryCode": "None",
     }
-    assert call["max_total_charge_usd"] == Decimal("0.15")
+    assert call["max_total_charge_usd"] == Decimal("0.5")
     assert call["max_items"] == 40
     assert call["timeout_secs"] == 300
     assert sum("actor" in c for c in fake.calls) == 1  # un seul run
@@ -247,7 +247,7 @@ def test_prefilter_keeps_only_new_recent_posts_with_two_signals(capsys):
 
 def test_prefilter_settings():
     assert config.ECOMMERCE_MIN_SIGNALS == 2 and config.ECOMMERCE_MAX_AGE_DAYS == 7
-    assert config.ECOMMERCE_MAX_COMMENTS == 15 and config.ECOMMERCE_MAX_CHARGE_USD == 0.15
+    assert config.ECOMMERCE_MAX_COMMENTS == 15 and config.ECOMMERCE_MAX_CHARGE_USD == 0.50
     assert set(config.ECOMMERCE_BUY_SIGNALS) == {"link", "where to buy", "buy", "price", "amazon", "lien",
                                                  "acheter", "prix", "need this", "want"}
 
@@ -820,3 +820,45 @@ def test_comments_are_capped_at_15_when_read_from_the_dataset(apify):
     fake = apify(comments={"c7000000000000000001": [{"text": f"want {i}"} for i in range(40)]})
     comments = ecommerce._comments_by_video(fake, [_video("7000000000000000001")])
     assert comments == {"7000000000000000001": [f"want {i}" for i in range(15)]}
+
+
+# --- Plafond Apify TikTok (minimum 0,50 $ imposé par l'API) -------------------
+
+def _config_cap(**env):
+    """Valeur lue par config.py dans un processus neuf, sans jamais charger le vrai .env."""
+    import subprocess
+    clean = {k: v for k, v in os.environ.items() if k not in ("APIFY_ECOM_MAX_COST_USD", "ECOMMERCE_MAX_CHARGE_USD")}
+    code = ("import dotenv; dotenv.load_dotenv = lambda *a, **k: False; import config; "
+            "print(config.ECOMMERCE_MAX_CHARGE_USD)")
+    out = subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(os.path.dirname(__file__)) or ".",
+                         env={**clean, **env}, capture_output=True, text=True, check=True)
+    return float(out.stdout.strip())
+
+
+def test_cap_defaults_to_the_apify_minimum_and_is_configurable():
+    assert config.APIFY_ECOM_MIN_COST_USD == 0.50
+    assert _config_cap() == 0.50
+    assert _config_cap(APIFY_ECOM_MAX_COST_USD="0.80") == 0.80
+    assert _config_cap(ECOMMERCE_MAX_CHARGE_USD="0.15") == 0.50   # ancienne variable ignorée
+
+
+def test_volume_limits_stay_low_with_the_050_cap():
+    assert config.ECOMMERCE_RESULTS_PER_HASHTAG == 10 and config.ECOMMERCE_MAX_COMMENTS == 15
+    assert ecommerce.tiktok_input()["resultsPerPage"] == 10 and ecommerce.tiktok_input()["commentsPerPost"] == 15
+
+
+def test_cap_below_the_apify_minimum_skips_the_run(apify, monkeypatch, capsys):
+    monkeypatch.setattr(config, "ECOMMERCE_MAX_CHARGE_USD", 0.15)
+    fake = apify(videos=[_video("7000000000000000001")])
+    assert ecommerce.collect_tiktok() == []
+    assert fake.calls == [] and fake.tokens == []
+    out = capsys.readouterr().out
+    assert "inférieur au minimum de 0.5 $" in out and "APIFY_ECOM_MAX_COST_USD" in out
+
+
+def test_old_cap_variable_is_reported_as_ignored(apify, monkeypatch, capsys):
+    monkeypatch.setenv("ECOMMERCE_MAX_CHARGE_USD", "0.15")
+    fake = apify(videos=[])
+    ecommerce.collect_tiktok()
+    assert "ECOMMERCE_MAX_CHARGE_USD est ignorée, utilisez APIFY_ECOM_MAX_COST_USD" in capsys.readouterr().out
+    assert fake.calls[0]["max_total_charge_usd"] == Decimal("0.5")
