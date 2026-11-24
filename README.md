@@ -5,12 +5,14 @@ Repère sur **X (Twitter)** deux types de demandes, les qualifie avec des LLM et
 ## ✨ Fonctionnalités
 
 - 📡 **Collecte X via DuckDuckGo** (gratuit, sans Apify). TikTok et Instagram sont désactivés par config, le code est conservé (`ENABLED_PLATFORMS`).
-- 🎯 **Deux niches**, 26 requêtes FR/EN en rotation : « Demande de recommandation d'outil » (`alternative à`, `alternative to`, `quel logiciel pour`, `best tool for`, `trop cher`…) et « Demande de prestation » (`cherche un monteur vidéo`, `need a shopify developer`, `urgent help with my website`, `looking for a freelancer`, `need a scraper`, `stripe integration help`, `cherche un développeur python`…). Voir `config.py`.
+- 🎯 **Deux niches**, 24 requêtes FR/EN en rotation : « Demande de recommandation d'outil » (`alternative à`, `alternative to`, `quel logiciel pour`, `best tool for`, `trop cher`…) et « Demande de prestation » (`cherche un monteur vidéo`, `urgent help with my website`, `looking for a freelancer`, `need a scraper`, `stripe integration help`, `cherche un développeur python`…). Voir `config.py`.
 - 🦆 **DuckDuckGo** : 30 résultats par requête, 7 derniers jours.
 - 🤖 **Qualification en cascade** : FILTER `groq:openai/gpt-oss-20b` → QUALIFIER `gemini:gemini-2.5-flash` → AUDITOR `groq:qwen/qwen3.8-27b` (voir `ARCHITECTURE_MULTI_FOURNISSEURS.md`).
 - 💬 **Réponse générée** : réponse publique sans lien (1 ou 2 outils, ou offre d'aide pour une prestation du profil) + message privé. `monetization_type` vaut « Recommandation d'outil » ou « Prestation ».
 - 🧾 **Brouillons honnêtes** : aucune expérience, équipe ou agence inventée. Un brouillon contenant « years of experience », « années d'expérience », « notre équipe », « our team » ou « agence », ou une recommandation d'outil qui offre un service (« I can help », « DM me »…), est refusé comme une réponse hors schéma (un nouvel essai, puis fournisseur suivant).
-- 🗂️ **Posts déjà vus** : un post rejeté n'est pas requalifié au passage suivant (table `seen_posts`).
+- 🗂️ **Posts déjà vus** : un post rejeté n'est pas requalifié au passage suivant (table `seen_posts`, avec une raison courte : 120 caractères, sans pseudo ni lien, affichée aussi dans le log).
+- ⚖️ **Cohérence du QUALIFIER** : une non-opportunité doit être notée de 1 à 4. Une réponse incohérente est invalide (nouvel essai, puis fournisseur suivant). Si elle reste incohérente avec un score ≥ 6, le post est stocké « À vérifier » (raison visible dans le tableau de bord), jamais rejeté ; avec un score de 5, il n'est pas marqué vu et sera rejugé.
+- ⭐ **Requêtes prioritaires** : l'état `priority_queries` (liste JSON de mots-clés) fait jouer ces requêtes en premier au passage suivant, une seule fois ; la rotation reprend ensuite là où elle était.
 - 📢 **Alertes Telegram** : marquées envoyées seulement si Telegram répond OK ; une alerte en échec est renvoyée au plus 3 fois sur les passages suivants, puis abandonnée (logs).
 - 📊 **CRM local** : tableau de bord Flask pour suivre les opportunités.
 
@@ -43,7 +45,7 @@ cp .env.example .env
 - `APIFY_TOKEN` (ou `APIFY_API_TOKEN`) : sans token, les sources Apify sont sautées et c'est écrit dans les logs
 - `ENABLED_PLATFORMS=x` : plateformes actives (`x`, `tiktok`, `instagram`)
 - `MIN_SCORE=5` : score minimum pour une alerte Telegram (et pour l'AUDITOR)
-- `MAX_QUERIES_PER_RUN=6` : requêtes par passage (rotation sur les 26)
+- `MAX_QUERIES_PER_RUN=6` : requêtes par passage (rotation sur les 24)
 - `MAX_COST_PER_RUN=1.0` : plafond de coût LLM par passage, calculé avec les tokens réels et les prix par modèle (`ARCHITECTURE_MULTI_FOURNISSEURS.md`). Un modèle sans prix connu est refusé au démarrage.
 - `MAX_ALERT_RETRIES=3` : renvois maximum d'une alerte en échec
 - `AUDIT_MIN_SCORE=5`, `AUDIT_MAX_GAP=4` : pas d'alerte Telegram si l'audit est < 5, si l'écart QUALIFIER/AUDITOR est de 4 points ou plus, ou si l'audit a échoué ; l'opportunité est stockée avec le statut **« À vérifier »** (filtre et compteur dans le tableau de bord)

@@ -32,7 +32,7 @@ def test_seen_posts_table_exists(isolated):
     database.init_database()
     with sqlite3.connect(isolated) as conn:
         cols = [r[1] for r in conn.execute("PRAGMA table_info(seen_posts)")]
-    assert cols == ["external_id", "verdict", "first_seen"]
+    assert cols == ["external_id", "verdict", "first_seen", "reason"]
 
 
 def test_rejected_post_is_not_requalified(monkeypatch):

@@ -154,10 +154,10 @@ def test_rotation_index_from_older_longer_list_is_normalised(monkeypatch, capsys
     monkeypatch.setattr(ai_qualifier, "process_posts_batch", lambda posts, niche_name, dry_run=False: [])
     radar.run_radar(dry_run=False)
     keywords = [q["keyword"] for q in radar.build_query_list()]
-    assert len(keywords) == 26
-    assert "2 requêtes sur 26 (index: 4)" in capsys.readouterr().out
-    assert played == keywords[4:6]
-    assert database.get_state("rotation_index") == "6"
+    assert len(keywords) == 24
+    assert "2 requêtes sur 24 (index: 6)" in capsys.readouterr().out
+    assert played == keywords[6:8]
+    assert database.get_state("rotation_index") == "8"
 
 
 def test_thirty_results_over_seven_days(monkeypatch):

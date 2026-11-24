@@ -14,6 +14,7 @@ VALID = {
     "summary": "Cherche une alternative moins chère à Notion.",
     "suggested_reply": "Try Obsidian or Anytype.",
     "dm_closing_script": "Je peux t'envoyer un comparatif.",
+    "reason": "cherche une alternative à Notion",
 }
 
 

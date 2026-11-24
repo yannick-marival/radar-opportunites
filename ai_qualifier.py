@@ -46,16 +46,16 @@ def qualify_post(post_text: str, platform: str, niche: str, post_id: str = "") -
         print(f"  ⏭️ Ignoré (déjà vu)")
         return None
 
-    def seen(verdict: str):
+    def seen(verdict: str, reason: str = ""):
         # Seulement les décisions définitives. Les erreurs (fail closed) ne
         # sont pas marquées: le post sera retraité au prochain passage.
         if post_id:
-            database.mark_seen(post_id, verdict)
+            database.mark_seen(post_id, verdict, llm_client.short_reason(reason) or None)
 
     # Pré-filtrage: texte trop court ou vide
     if not post_text or len(post_text.strip()) < 15:
         print(f"  ⏭️ Ignoré (texte trop court)")
-        seen("rejected_too_short")
+        seen("rejected_too_short", "texte trop court")
         return None
 
     client = _get_llm_client()
@@ -70,8 +70,9 @@ def qualify_post(post_text: str, platform: str, niche: str, post_id: str = "") -
             # FAIL CLOSED: erreur = on rejette pour retraiter au prochain passage
             return None
         elif is_opportunity is False:
-            print(f"  ❌ Rejeté par FILTER")
-            seen("rejected_filter")
+            reason = llm_client.short_reason(getattr(client, "last_filter_reason", ""))
+            print(f"  ❌ Rejeté par FILTER — {reason or 'sans raison donnée'}")
+            seen("rejected_filter", reason)
             return None
         # Si True, on continue
 
@@ -103,10 +104,23 @@ def qualify_post(post_text: str, platform: str, niche: str, post_id: str = "") -
             # FAIL CLOSED: JSON invalide = on rejette pour retraiter au prochain passage
             return None
 
+        reason = llm_client.short_reason(result.get("reason"))
+
+        # Incohérent à chaque essai (non-opportunité notée >= 6): jamais un rejet
+        # définitif, stocké « À vérifier » sans alerte (et sans AUDITOR).
+        if result.get("inconsistent"):
+            result["forced_review"] = llm_client.short_reason(
+                f"QUALIFIER incohérent: {result['score']}/10 mais non-opportunité — {reason}")
+            seen("review", result["forced_review"])
+            return result
+
         # Filtre strict: rejette si score < 5 ou pas une opportunité
         if not result.get("is_opportunity") or result.get("score", 0) < 5:
-            print(f"  ❌ Score trop faible ({result.get('score', 0)}/10)")
-            seen("rejected_qualifier")
+            score = result.get("score", 0)
+            print(f"  ❌ QUALIFIER: rejeté ({score}/10) — {reason or 'sans raison donnée'}")
+            if score >= 6:
+                HIGH_SCORE_REJECTS.append({"score": score, "reason": reason})
+            seen("rejected_qualifier", reason)
             return None
 
     except Exception as e:
@@ -132,6 +146,10 @@ def qualify_post(post_text: str, platform: str, niche: str, post_id: str = "") -
     return result
 
 
+# Rejets du QUALIFIER avec un score >= 6 pendant le passage (rapport final)
+HIGH_SCORE_REJECTS: list = []
+
+
 def review_reason(opp: Dict[str, Any]) -> Optional[str]:
     """Raison de garder l'opportunité « À vérifier » au lieu d'alerter, ou None.
 
@@ -140,6 +158,8 @@ def review_reason(opp: Dict[str, Any]) -> Optional[str]:
     - audit < config.AUDIT_MIN_SCORE -> à vérifier;
     - écart QUALIFIER/AUDITOR >= config.AUDIT_MAX_GAP -> à vérifier.
     """
+    if opp.get("forced_review"):
+        return opp["forced_review"]
     audit = opp.get("audit_score")
     if audit is None or opp.get("confidence") in (None, "unknown"):
         return "audit indisponible"
@@ -191,6 +211,7 @@ def process_posts_batch(posts: list, niche_name: str, dry_run: bool = False) -> 
         try:
             print(f"  [{idx}/{len(posts)}] Analyse en cours...", end="")
 
+            rejects_before = len(HIGH_SCORE_REJECTS)
             if dry_run:
                 result = demo_qualification(post["text"], niche_name)
             else:
@@ -205,6 +226,8 @@ def process_posts_batch(posts: list, niche_name: str, dry_run: bool = False) -> 
                 stat["filter"] = client.calls_count["filter"] - filter_before
                 stat["cost"] = client.total_cost - cost_before
             stat["qualified"] = bool(result)
+            for reject in HIGH_SCORE_REJECTS[rejects_before:]:
+                reject["query"] = stat["query"]
 
             if result:
                 # Fusion des données du post avec la qualification IA

@@ -38,7 +38,7 @@ def test_per_query_report(monkeypatch, capsys):
         if "api.telegram.org" in url:
             return SimpleNamespace(status_code=200, json=lambda: {"ok": True})
         last = json["messages"][-1]["content"]
-        if "Réponds UNIQUEMENT par 'oui' ou 'non'" in last:
+        if "Réponds par 'oui' ou 'non'" in last:
             content = "oui" if "OUI" in last else "non"
         else:
             content = "8"

@@ -106,6 +106,11 @@ def init_database():
         except sqlite3.OperationalError:
             pass
 
+        try:
+            conn.execute("ALTER TABLE opportunities ADD COLUMN review_reason TEXT")
+        except sqlite3.OperationalError:
+            pass
+
         # Table d'état pour la rotation des requêtes
         conn.execute("""
             CREATE TABLE IF NOT EXISTS state (
@@ -116,14 +121,20 @@ def init_database():
         """)
 
         # Posts déjà vus, y compris ceux rejetés (évite de les requalifier).
-        # Seulement l'identifiant et le verdict: pas de texte ni d'auteur (NLPD).
+        # Identifiant, verdict et raison courte (120 caractères, sans pseudo ni
+        # lien): pas de texte ni d'auteur (NLPD).
         conn.execute("""
             CREATE TABLE IF NOT EXISTS seen_posts (
                 external_id TEXT PRIMARY KEY,
                 verdict TEXT NOT NULL,
-                first_seen DATETIME DEFAULT CURRENT_TIMESTAMP
+                first_seen DATETIME DEFAULT CURRENT_TIMESTAMP,
+                reason TEXT
             )
         """)
+        try:
+            conn.execute("ALTER TABLE seen_posts ADD COLUMN reason TEXT")
+        except sqlite3.OperationalError:
+            pass
 
         # Index pour les requêtes fréquentes
         conn.execute("CREATE INDEX IF NOT EXISTS idx_external_id ON opportunities(external_id)")
@@ -160,12 +171,13 @@ def is_seen(external_id: str) -> bool:
         return cursor.fetchone() is not None
 
 
-def mark_seen(external_id: str, verdict: str):
-    """Enregistre un post comme vu avec son verdict (le premier verdict reste)."""
+def mark_seen(external_id: str, verdict: str, reason: Optional[str] = None):
+    """Enregistre un post comme vu avec son verdict et une raison courte
+    (120 caractères, sans pseudo ni lien). Le premier verdict reste."""
     with get_db() as conn:
         conn.execute(
-            "INSERT OR IGNORE INTO seen_posts (external_id, verdict) VALUES (?, ?)",
-            (external_id, verdict)
+            "INSERT OR IGNORE INTO seen_posts (external_id, verdict, reason) VALUES (?, ?, ?)",
+            (external_id, verdict, reason)
         )
 
 
@@ -184,7 +196,8 @@ def insert_opportunity(
     audit_score: Optional[int] = None,
     confidence: Optional[str] = None,
     auditor_model: Optional[str] = None,
-    status: str = "Nouveau"
+    status: str = "Nouveau",
+    review_reason: Optional[str] = None
 ) -> Optional[int]:
     """Insère une nouvelle opportunité si elle n'existe pas déjà."""
     if opportunity_exists(external_id):
@@ -195,12 +208,12 @@ def insert_opportunity(
             INSERT INTO opportunities (
                 external_id, platform, niche, score, monetization_type,
                 estimated_value, original_text, summary, suggested_reply,
-                dm_closing_script, url, audit_score, confidence, auditor_model, status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                dm_closing_script, url, audit_score, confidence, auditor_model, status, review_reason
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             external_id, platform, niche, score, monetization_type,
             estimated_value, original_text, summary, suggested_reply,
-            dm_closing_script, url, audit_score, confidence, auditor_model, status
+            dm_closing_script, url, audit_score, confidence, auditor_model, status, review_reason
         ))
         conn.commit()
         return cursor.lastrowid

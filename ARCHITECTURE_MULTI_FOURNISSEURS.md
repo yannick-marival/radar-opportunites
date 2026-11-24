@@ -25,7 +25,7 @@ Modèles vérifiés auprès des API le 2026-11-23 (Groq liste `openai/gpt-oss-20
 
 ### 1. FILTER : pré-filtrage
 - **Défaut** : `groq:openai/gpt-oss-20b`
-- **Question** : l'auteur demande-t-il une recommandation d'outil ou de logiciel, ou cherche-t-il un prestataire, un freelance, un dépannage urgent ou une création sur mesure (montage vidéo, site web, Shopify, automatisation IA) ? Autopromotion, annonce de produit, offre d'emploi salarié classique ou blague = non.
+- **Question** : l'auteur demande-t-il une recommandation d'outil ou de logiciel, ou cherche-t-il un prestataire, un freelance, un dépannage urgent ou une création sur mesure (script Python, scraper, automatisation, Stripe, site web, montage vidéo, design, rédaction) ? Autopromotion, annonce de produit, offre d'emploi salarié classique ou blague = non. Réponse : « oui » ou « non », un tiret et une raison courte, gardée dans `seen_posts` en cas de rejet.
 - **Réponse vide ou autre que oui/non** : erreur (fournisseur suivant, puis post non marqué vu et retraité au passage suivant), jamais un « non ».
 - **Sortie** : `oui` / `non`
 
@@ -74,7 +74,7 @@ Chaque rôle accepte une cascade `fournisseur:modèle,fournisseur:modèle` : si 
 | Plafond `MAX_COST_PER_RUN` atteint | FILTER et QUALIFIER refusent (post retraité plus tard), AUDITOR renvoie le score d'origine |
 | Gemini 402/429 | 429 : attente puis nouvel essai ; 402 (crédits épuisés) : échec immédiat |
 
-Seules les décisions définitives (texte trop court, rejet FILTER, rejet QUALIFIER, retenu) sont enregistrées dans `seen_posts`.
+Seules les décisions définitives (texte trop court, rejet FILTER, rejet QUALIFIER, « À vérifier », retenu) sont enregistrées dans `seen_posts`, avec une raison courte. Le QUALIFIER doit noter une non-opportunité de 1 à 4 ; une réponse incohérente est invalide, et si elle le reste à chaque essai avec un score ≥ 6 le post est stocké « À vérifier » au lieu d'être rejeté.
 
 ### Plafond de coût
 Chaque appel est compté avec les tokens réels renvoyés par l'API et les prix de `MODEL_PRICES_PER_M` (`llm_client.py`), en $ par million de tokens, relevés le 2026-11-23 :
@@ -96,7 +96,7 @@ Chaque appel est compté avec les tokens réels renvoyés par l'API et les prix 
 
 ## Règles NLPD
 
-Envoyé aux fournisseurs : le texte du post, la plateforme (X) et la niche. **Jamais** le pseudo de l'auteur, l'identifiant du post ni les métadonnées de compte. `seen_posts` ne stocke que l'identifiant et le verdict, purgés après 90 jours comme les opportunités « Nouveau », « À vérifier » et « Perdu ».
+Envoyé aux fournisseurs : le texte du post, la plateforme (X) et la niche. **Jamais** le pseudo de l'auteur, l'identifiant du post ni les métadonnées de compte. `seen_posts` ne stocke que l'identifiant, le verdict et une raison courte (sans pseudo ni lien), purgés après 90 jours comme les opportunités « Nouveau », « À vérifier » et « Perdu ».
 
 ---
 

@@ -25,15 +25,13 @@ NICHES = {
         "instagram_hashtags": ["saastools", "aitools", "productivitytools", "softwarerecommendation"]
     },
     # Prestataires, freelances, dépannages urgents, créations sur mesure
-    # (montage vidéo, site web, Shopify, automatisation IA)
+    # (montage vidéo, site web, automatisation IA). Shopify retiré: hors profil.
     SERVICE_NICHE_NAME: {
         "keywords": [
             "cherche un monteur vidéo",
             "looking for a video editor",
             "besoin d'un site web",
             "need a website built",
-            "cherche un développeur Shopify",
-            "need a shopify developer",
             "besoin d'aide urgent site",
             "urgent help with my website",
             "cherche un freelance",
@@ -48,7 +46,7 @@ NICHES = {
             "cherche un développeur python",
             "besoin d'une automatisation",
         ],
-        "instagram_hashtags": ["needavideoeditor", "shopifyhelp", "webdesignneeded", "aiautomation"]
+        "instagram_hashtags": ["needavideoeditor", "webdesignneeded", "aiautomation"]
     },
 }
 

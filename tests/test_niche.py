@@ -15,7 +15,6 @@ TOOL_KEYWORDS = [
 SERVICE_KEYWORDS = [
     "cherche un monteur vidéo", "looking for a video editor",
     "besoin d'un site web", "need a website built",
-    "cherche un développeur Shopify", "need a shopify developer",
     "besoin d'aide urgent site", "urgent help with my website",
     "cherche un freelance", "looking for a freelancer",
     "automatiser avec l'IA", "need someone to automate",

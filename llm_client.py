@@ -85,15 +85,15 @@ def gemini_usage_tokens(usage: Any, prompt: str, content: str):
 FILTER_SYSTEM = ("Tu détectes deux types de demandes: une recommandation d'outil ou de logiciel, "
                  "ou la recherche d'un prestataire, d'un freelance, d'un dépannage urgent ou d'une "
                  "création sur mesure (script Python, scraper, automatisation Zapier/Make/n8n ou IA, "
-                 "intégration Stripe, correctif ou création de site, Shopify, montage vidéo, design, "
+                 "intégration Stripe, correctif ou création de site, montage vidéo, design, "
                  "rédaction). "
                  "Autopromotion (l'auteur propose ses propres services ou son produit), annonce de produit, "
                  "offre d'emploi salarié classique (CDI, stage) ou blague = 'non'. "
-                 "Réponds uniquement par 'oui' ou 'non'.")
+                 "Réponds par 'oui' ou 'non', suivi d'un tiret et d'une raison courte.")
 FILTER_QUESTION = ("L'auteur de ce post demande-t-il une recommandation d'outil ou de logiciel "
                    "(alternative, outil pour une tâche, outil actuel trop cher), ou cherche-t-il "
                    "un prestataire, un freelance, un dépannage urgent ou une création sur mesure "
-                   "(script Python, scraper, automatisation, Stripe, site web, Shopify, montage vidéo, "
+                   "(script Python, scraper, automatisation, Stripe, site web, montage vidéo, "
                    "design, rédaction) ?")
 
 
@@ -109,6 +109,33 @@ def parse_yes_no(content: Optional[str]) -> Optional[bool]:
     return match.group(1).lower() in ("oui", "yes")
 
 
+REASON_MAX = 120
+_LINK_RE = re.compile(
+    r"https?://\S+|www\.\S+|\b[\w.-]+\.(?:com|net|org|io|ai|co|app|me|ly|fr|ch|so|dev)(?:/\S*)?",
+    re.IGNORECASE,
+)
+_HANDLE_RE = re.compile(r"@\w{1,30}")
+
+
+def sanitize_for_display(text: str) -> str:
+    """Retire liens et pseudos (@...) d'un texte affiché ou stocké."""
+    text = _LINK_RE.sub("[lien]", text or "")
+    text = _HANDLE_RE.sub("@…", text)
+    return " ".join(text.split())
+
+
+def short_reason(text: Optional[str]) -> str:
+    """Raison courte d'un verdict: sans pseudo ni lien, 120 caractères maximum."""
+    return sanitize_for_display(text or "")[:REASON_MAX]
+
+
+def filter_reason(content: Optional[str]) -> str:
+    """Raison qui suit le oui/non du FILTER (« non — autopromotion » -> « autopromotion »)."""
+    match = _YES_NO_RE.match((content or "").strip())
+    rest = (content or "").strip()[match.end():] if match else ""
+    return short_reason(rest.lstrip(" \t-—–:,.;"))
+
+
 def filter_messages(post_text: str) -> List[Dict[str, str]]:
     """Messages exacts du FILTER (partagés avec le mode --explain)."""
     prompt = f"""{FILTER_QUESTION}
@@ -116,7 +143,7 @@ def filter_messages(post_text: str) -> List[Dict[str, str]]:
 POST:
 {post_text}
 
-Réponds UNIQUEMENT par 'oui' ou 'non'."""
+Réponds par 'oui' ou 'non', puis « — » et une raison de 15 mots maximum, en français, sans pseudo ni lien."""
     return [
         {"role": "system", "content": FILTER_SYSTEM},
         {"role": "user", "content": prompt},
@@ -189,6 +216,8 @@ SCORING (1-10):
 - 7-8: demande claire mais contexte partiel
 - 5-6: demande réelle mais vague
 - 1-4: pas une vraie demande
+- COHÉRENCE OBLIGATOIRE: is_opportunity=false => score de 1 à 4. Une demande hors profil sans
+  outil adapté est une non-opportunité notée 1 à 4, même si la demande est claire.
 
 ESTIMATION DE VALEUR:
 - Recommandation d'outil: commission plausible si l'outil est adopté (ex: "20-60$ de commission")
@@ -197,13 +226,14 @@ ESTIMATION DE VALEUR:
 
 RÉPONSE JSON (schéma imposé, tous les champs obligatoires):
 - is_opportunity: booléen
-- score: entier de 1 à 10
+- score: entier de 1 à 10 (1 à 4 si is_opportunity=false)
 - niche: "Demande de recommandation d'outil" ou "Demande de prestation"
 - monetization_type: exactement "Recommandation d'outil" ou "Prestation"
 - estimated_value: texte
 - summary: 1 phrase en français, factuelle: ce qui est cherché et pour quoi
 - suggested_reply: réponse publique dans la langue du post, 2-3 lignes, SANS lien. Outil: 1 ou 2 outils avec la raison concrète. Prestation: offre d'aide précise sur le besoin exprimé, sans expérience inventée.
-- dm_closing_script: message privé en français. Outil: court comparatif des outils recommandés. Prestation: propose d'en discuter, demande le délai et le budget."""
+- dm_closing_script: message privé en français. Outil: court comparatif des outils recommandés. Prestation: propose d'en discuter, demande le délai et le budget.
+- reason: raison courte du verdict en français (120 caractères maximum, sans pseudo ni lien), ex: « demande de scraper Python, dans le profil » ou « boutique Shopify complète, hors profil, aucun outil adapté »"""
 
 
 class Qualification(BaseModel):
@@ -220,6 +250,16 @@ class Qualification(BaseModel):
     summary: str = Field(min_length=1)
     suggested_reply: str = Field(min_length=1)
     dm_closing_script: str = Field(min_length=1)
+    reason: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def consistent_verdict(self, info):
+        # Non-opportunité => score de 1 à 4 (sinon réponse incohérente, invalide).
+        # Contexte « lenient »: relecture d'une réponse incohérente (voir qualify).
+        if not self.is_opportunity and self.score > 4:
+            if not (info.context or {}).get("lenient"):
+                raise ValueError(f"verdict incohérent: is_opportunity=false avec un score de {self.score}/10 (> 4)")
+        return self
 
     @model_validator(mode="after")
     def honest_drafts(self):
@@ -236,12 +276,27 @@ def parse_qualification(content: Optional[str]) -> Optional[Dict[str, Any]]:
     try:
         return Qualification.model_validate_json(content).model_dump()
     except ValidationError as e:
-        refused = [err["msg"] for err in e.errors() if "brouillon refusé" in err["msg"]]
+        refused = [err["msg"] for err in e.errors()
+                   if "brouillon refusé" in err["msg"] or "verdict incohérent" in err["msg"]]
         if refused:
             print(f"  ⚠️ Qualifier: {refused[0].removeprefix('Value error, ')}")
         else:
             print(f"  ⚠️ Qualifier: réponse hors schéma ({e.error_count()} erreur(s))")
         return None
+
+
+def inconsistent_high_score(content: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Réponse valide sauf la cohérence, jugée non-opportunité avec un score >= 6:
+    renvoyée pour être stockée « À vérifier » (jamais un rejet définitif)."""
+    if not content:
+        return None
+    try:
+        data = Qualification.model_validate_json(content, context={"lenient": True}).model_dump()
+    except ValidationError:
+        return None
+    if not data["is_opportunity"] and data["score"] >= 6:
+        return data
+    return None
 
 
 def strip_reasoning(content: Optional[str]) -> str:
@@ -288,6 +343,7 @@ class LLMClient:
         # Compteur de coût pour ce passage
         self.total_cost = 0.0
         self.calls_count = {"filter": 0, "qualifier": 0, "auditor": 0}
+        self.last_filter_reason = ""
         self._gemini_clients: Dict[str, Any] = {}
 
         # Configuration des fournisseurs par rôle
@@ -504,6 +560,7 @@ class LLMClient:
             return True
 
         self.calls_count["filter"] += 1
+        self.last_filter_reason = ""
 
         messages = filter_messages(post_text)
 
@@ -518,6 +575,7 @@ class LLMClient:
                 print(f"  ⚠️ Filter ({provider.name}/{provider.model}): réponse illisible "
                       f"{response.content[:40]!r}, traitée comme une erreur")
                 continue
+            self.last_filter_reason = filter_reason(response.content)
             print(f"  🔍 Filter ({provider.name}/{provider.model}): {'✅ Opportunité' if is_opportunity else '❌ Rejeté'}")
             return is_opportunity
 
@@ -573,6 +631,7 @@ Texte: {post_text}
 
 Ce post est-il une vraie demande d'outil ou de prestation ? Quelle réponse proposer ?"""
 
+        inconsistent = None
         for provider in providers:
             # Validation stricte: une réponse hors schéma a droit à UN seul
             # nouvel essai, puis on passe au fournisseur suivant.
@@ -603,10 +662,17 @@ Ce post est-il une vraie demande d'outil ou de prestation ? Quelle réponse prop
                 if result is not None:
                     print(f"  🤖 Qualifier ({provider.name}/{provider.model}): Score {result['score']}/10")
                     return result
+                inconsistent = inconsistent_high_score(response.content) or inconsistent
 
                 if attempt == 1:
                     print(f"  ⚠️ Qualifier ({provider.name}): réponse invalide, nouvel essai unique...")
 
+        if inconsistent:
+            # Jugé non-opportunité avec un score >= 6 à chaque essai: pas de rejet
+            # définitif, l'opportunité sera stockée « À vérifier » sans alerte.
+            print(f"  ⚠️ Qualifier incohérent à chaque essai (score {inconsistent['score']}/10, "
+                  f"non-opportunité): « À vérifier »")
+            return {**inconsistent, "inconsistent": True}
         print(f"  ❌ Qualifier échec sur tous les providers")
         return None
 

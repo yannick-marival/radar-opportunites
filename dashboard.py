@@ -171,6 +171,11 @@ HTML_TEMPLATE = """
                                 {% if opp.confidence == 'high' %}🟢{% else %}🟡{% endif %}
                             </span>
                             {% endif %}
+                            {% if opp.status == 'À vérifier' and opp.review_reason %}
+                            <span class="px-3 py-1 rounded-full text-sm font-medium bg-orange-900 text-orange-200">
+                                🔎 {{ opp.review_reason }}
+                            </span>
+                            {% endif %}
                             <span class="px-3 py-1 rounded-full text-sm font-medium
                                 {% if opp.platform == 'TikTok' %}bg-pink-900 text-pink-200
                                 {% elif opp.platform == 'Instagram' %}bg-purple-900 text-purple-200

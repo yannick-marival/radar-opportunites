@@ -3,6 +3,7 @@ Orchestrateur principal du Radar d'Opportunités Commerciales.
 Coordonne la collecte, qualification, stockage et notification.
 """
 import argparse
+import json
 import os
 import re
 import sys
@@ -93,6 +94,38 @@ def print_query_report():
               f"{s['review']} / {s['alerts']} / ${s['cost']:.6f}")
 
 
+def select_queries(all_queries: list, rotation_index: int, count: int) -> list:
+    """Requêtes prioritaires d'abord (consommées), puis la rotation circulaire."""
+    try:
+        wanted = json.loads(database.get_state("priority_queries", "[]") or "[]")
+    except ValueError:
+        wanted = []
+    by_keyword = {q["keyword"]: q for q in all_queries if q["type"] == "keyword"}
+    priority = [{**by_keyword[k], "priority": True} for k in wanted if k in by_keyword][:count]
+    if wanted:
+        database.set_state("priority_queries", "[]")
+        print(f"⭐ Requêtes prioritaires: {len(priority)} ({', '.join(q['keyword'] for q in priority)})")
+    selected = list(priority)
+    total = len(all_queries)
+    for i in range(count - len(priority)):
+        selected.append(all_queries[(rotation_index + i) % total])
+    return selected
+
+
+REVIEWS: list = []
+
+
+def print_review_report():
+    """Chaque post « À vérifier » et chaque rejet du QUALIFIER noté >= 6, avec sa raison."""
+    if not REVIEWS and not ai_qualifier.HIGH_SCORE_REJECTS:
+        return
+    print(f"\n🔎 « {config.REVIEW_STATUS} » ET REJETS NOTÉS ≥ 6")
+    for r in REVIEWS:
+        print(f"   #{r['id']} '{r['query']}' {r['score']}/10 « {config.REVIEW_STATUS} »: {r['reason']}")
+    for r in ai_qualifier.HIGH_SCORE_REJECTS:
+        print(f"   rejet '{r.get('query', '?')}' {r['score']}/10: {r['reason']}")
+
+
 def collect_queries(queries: list) -> list:
     """Collecte les requêtes sélectionnées sur les plateformes actives seulement.
     Sans token Apify, TikTok/Instagram sont sautés et X passe par DuckDuckGo."""
@@ -170,18 +203,8 @@ def retry_failed_alerts() -> int:
 
 
 # --- Mode diagnostic --explain ------------------------------------------------
-_LINK_RE = re.compile(
-    r"https?://\S+|www\.\S+|\b[\w.-]+\.(?:com|net|org|io|ai|co|app|me|ly|fr|ch|so|dev)(?:/\S*)?",
-    re.IGNORECASE,
-)
-_HANDLE_RE = re.compile(r"@\w{1,30}")
-
-
-def sanitize_for_display(text: str) -> str:
-    """Retire liens et pseudos (@...) d'un texte affiché par --explain."""
-    text = _LINK_RE.sub("[lien]", text or "")
-    text = _HANDLE_RE.sub("@…", text)
-    return " ".join(text.split())
+# Retire liens et pseudos (@...) d'un texte affiché (partagé avec les raisons stockées)
+sanitize_for_display = llm_client.sanitize_for_display
 
 
 def run_explain():
@@ -319,6 +342,8 @@ def _run_radar(dry_run: bool):
     total_qualified = 0
     total_new = 0
     QUERY_STATS.clear()
+    REVIEWS.clear()
+    ai_qualifier.HIGH_SCORE_REJECTS.clear()
     total_notified = 0
     total_review = 0
 
@@ -334,14 +359,13 @@ def _run_radar(dry_run: bool):
 
     print(f"🔄 Rotation: {queries_to_run} requêtes sur {total_queries} (index: {rotation_index})")
 
-    # Sélectionner les requêtes à jouer (avec boucle circulaire)
-    selected_queries = []
-    for i in range(queries_to_run):
-        idx = (rotation_index + i) % total_queries
-        selected_queries.append(all_queries[idx])
+    # Requêtes prioritaires (état « priority_queries », liste JSON de mots-clés):
+    # jouées en premier, une seule fois; la rotation reprend ensuite où elle était.
+    selected_queries = select_queries(all_queries, rotation_index, queries_to_run)
+    rotation_slots = sum(1 for q in selected_queries if not q.get("priority"))
 
     # Sauvegarder le nouvel index pour le prochain passage
-    new_index = (rotation_index + queries_to_run) % total_queries
+    new_index = (rotation_index + rotation_slots) % total_queries
     database.set_state("rotation_index", str(new_index))
 
     # Regrouper par niche pour affichage cohérent
@@ -423,6 +447,7 @@ def _run_radar(dry_run: bool):
                     confidence=opp.get("confidence"),
                     auditor_model=opp.get("auditor_model"),
                     status=config.REVIEW_STATUS if reason else "Nouveau",
+                    review_reason=reason,
                 )
 
                 if opp_id:
@@ -433,6 +458,8 @@ def _run_radar(dry_run: bool):
                         total_review += 1
                         _query_stat(opp.get("query", "?"))["review"] += 1
                         print(f"  🔎 #{opp_id} « {config.REVIEW_STATUS} » ({reason}): pas d'alerte Telegram")
+                        REVIEWS.append({"id": opp_id, "query": opp.get("query", "?"),
+                                        "score": opp["score"], "reason": reason})
                 else:
                     print(f"  ⏭️ Opportunité déjà connue, ignorée")
 
@@ -489,6 +516,7 @@ def _run_radar(dry_run: bool):
     print(f"📢 Notifications envoyées: {total_notified}")
     print(f"🔁 Alertes renvoyées avec succès: {total_resent}")
     print_query_report()
+    print_review_report()
     if not dry_run:
         print(f"💰 Coût LLM total du passage: ${ai_qualifier._get_llm_client().total_cost:.6f}")
 
