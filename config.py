@@ -183,6 +183,9 @@ ECOMMERCE_EMERGING_MIN_SHARE_RATIO = 0.15      # partages / likes > 15 %
 ECOMMERCE_EMERGING_MIN_VIEWS_PER_HOUR = 1000   # vues / âge en heures
 # Apprentissage: derniers produits rejetés (bouton « ❌ Rejeter ») montrés au QUALIFIER
 ECOMMERCE_REJECTED_EXAMPLES = 5
+# Délai minimal entre deux analyses LLM e-commerce (limites par minute de Groq: au-delà de
+# 7 analyses d'affilée, des 429 le 2026-11-24)
+ECOMMERCE_LLM_MIN_INTERVAL_SECS = float(os.getenv("ECOMMERCE_LLM_MIN_INTERVAL_SECS") or "4")
 ECOMMERCE_FEEDBACK_POLL_TIMEOUT = 1  # secondes de long polling getUpdates (court)
 # Liens d'affiliation: affiliates.json (personnel, ignoré par git), sinon le modèle
 AFFILIATES_PATH = os.getenv("AFFILIATES_PATH") or "affiliates.json"

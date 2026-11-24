@@ -727,6 +727,22 @@ MUTATIONS = [
      '        elif status != "SUCCEEDED":',
      '        elif False:',
      'tests/test_ecommerce.py'),
+    ('Groq: Retry-After ignoré', 'llm_client.py',
+     '                    retry_after = retry_after_seconds(response)\n',
+     '                    retry_after = None\n',
+     'tests/test_ecommerce.py'),
+    ('Groq: Retry-After non plafonné', 'llm_client.py',
+     '    return min(max(value, 0.0), MAX_RETRY_AFTER_SECS)',
+     '    return max(value, 0.0)',
+     'tests/test_ecommerce.py'),
+    ('e-com: pas de délai entre analyses', 'ecommerce.py',
+     '            if pause > 0:\n                time.sleep(pause)',
+     '            if False:\n                time.sleep(pause)',
+     'tests/test_ecommerce.py'),
+    ('e-com: délai par défaut à 0', 'config.py',
+     'os.getenv("ECOMMERCE_LLM_MIN_INTERVAL_SECS") or "4"',
+     'os.getenv("ECOMMERCE_LLM_MIN_INTERVAL_SECS") or "0"',
+     'tests/test_ecommerce.py'),
 ]
 
 

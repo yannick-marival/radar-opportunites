@@ -29,6 +29,7 @@ de la vidéo sont utilisés.
 import os
 import re
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
@@ -372,7 +373,15 @@ def _run_ecommerce(dry_run: bool) -> Dict[str, int]:
     stats = {"collected": len(posts), "candidates": len(candidates), "analysed": 0, "stored": 0,
              "notified": 0}
 
+    last_call = None
     for post in candidates:
+        if not dry_run and last_call is not None:
+            # Délai minimal entre deux analyses (limite de débit Groq)
+            pause = config.ECOMMERCE_LLM_MIN_INTERVAL_SECS - (time.monotonic() - last_call)
+            if pause > 0:
+                time.sleep(pause)
+        if not dry_run:
+            last_call = time.monotonic()
         analysis = demo_analysis(post) if dry_run else client.qualify_product(llm_text(post), rejected)
         if analysis is None:
             continue  # échec (fail closed): pas marqué vu, réessayé au prochain passage

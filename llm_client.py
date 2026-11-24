@@ -48,6 +48,20 @@ PROVIDER_ENDPOINTS = {
 }
 
 
+MAX_RETRY_AFTER_SECS = 60
+
+
+def retry_after_seconds(response: Any) -> Optional[float]:
+    """Attente demandée par l'en-tête Retry-After d'un 429 (secondes), plafonnée à 60 s.
+    None si l'en-tête manque ou n'est pas un nombre."""
+    headers = getattr(response, "headers", None) or {}
+    try:
+        value = float(headers.get("retry-after") or headers.get("Retry-After"))
+    except (TypeError, ValueError):
+        return None
+    return min(max(value, 0.0), MAX_RETRY_AFTER_SECS)
+
+
 class UnpricedModelError(RuntimeError):
     """Modèle ou fournisseur sans prix connu: le radar refuse de démarrer."""
 
@@ -581,9 +595,12 @@ class LLMClient:
                 )
 
                 if response.status_code == 429:
-                    # Rate limit: attendre et réessayer
-                    wait_time = min(2 ** attempt * 2, 30)
-                    print(f"  ⚠️ {provider.name} rate limit, attente {wait_time}s...")
+                    # Rate limit: attendre le délai demandé par Retry-After (limites par
+                    # minute de Groq), sinon 2 s puis 4 s, et réessayer
+                    retry_after = retry_after_seconds(response)
+                    wait_time = retry_after if retry_after is not None else min(2 ** attempt * 2, 30)
+                    source = " (Retry-After)" if retry_after is not None else ""
+                    print(f"  ⚠️ {provider.name} rate limit, attente {wait_time:g}s{source}...")
                     time.sleep(wait_time)
                     continue
 

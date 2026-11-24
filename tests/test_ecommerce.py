@@ -1006,3 +1006,82 @@ def test_fallback_settings():
 def test_shares_come_from_the_actor_field(apify):
     apify(videos=[_video("7000000000000000011", shareCount=321)])
     assert ecommerce.collect_tiktok()[0]["shares"] == 321
+
+
+# --- Limite de débit Groq ------------------------------------------------------
+
+def test_analyses_are_spaced_by_the_minimum_interval(monkeypatch, apify, telegram):
+    now = datetime.now(timezone.utc)
+    videos = []
+    for i in range(3):
+        video = _video(f"700000000000000010{i}")
+        video["createTimeISO"] = (now - timedelta(days=1)).isoformat()
+        videos.append(video)
+    apify(videos=videos, comments={f"c700000000000000010{i}": [{"text": "link?"}, {"text": "price?"}]
+                                   for i in range(3)})
+    clock = {"t": 100.0}
+    sleeps = []
+    monkeypatch.setattr(ecommerce.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(ecommerce.time, "sleep", lambda s: sleeps.append(round(s, 3)) or clock.update(t=clock["t"] + s))
+
+    def fake_qualify(self, text, rejected=None):
+        clock["t"] += 1.5      # chaque analyse dure 1,5 s
+        return {**ANALYSIS, "score": 3}
+    monkeypatch.setattr(LLMClient, "qualify_product", fake_qualify)
+    telegram()
+    ecommerce.run_ecommerce()
+    assert config.ECOMMERCE_LLM_MIN_INTERVAL_SECS == 4
+    assert sleeps == [2.5, 2.5]   # 4 s entre deux débuts d'analyse, pas avant la première
+
+
+def test_no_pause_in_dry_run(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(ecommerce.time, "sleep", lambda s: sleeps.append(s))
+    ecommerce.run_ecommerce(dry_run=True)
+    assert sleeps == []
+
+
+def _groq_429(monkeypatch, headers_list, final_status=200):
+    calls = []
+
+    def fake_post(url, headers, json, timeout):
+        calls.append(url)
+        if len(calls) <= len(headers_list):
+            return SimpleNamespace(status_code=429, headers=headers_list[len(calls) - 1],
+                                   raise_for_status=lambda: None, json=lambda: {})
+        body = {"choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 1, "total_tokens": 11}}
+        return SimpleNamespace(status_code=final_status, headers={}, raise_for_status=lambda: None,
+                               json=lambda: body)
+    monkeypatch.setattr(llm_client.requests, "post", fake_post)
+    sleeps = []
+    monkeypatch.setattr(llm_client.time, "sleep", lambda s: sleeps.append(s))
+    return calls, sleeps
+
+
+def _provider():
+    return LLMClient().providers["qualifier"][0]
+
+
+def test_429_waits_for_retry_after(monkeypatch, capsys):
+    calls, sleeps = _groq_429(monkeypatch, [{"retry-after": "7"}])
+    response = LLMClient()._call_openai_compatible(_provider(), [{"role": "user", "content": "x"}])
+    assert response is not None and response.content == "ok"
+    assert sleeps == [7.0] and len(calls) == 2
+    assert "rate limit, attente 7s (Retry-After)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("headers, expected", [
+    ({"retry-after": "600"}, 60.0),          # plafonné à 60 s
+    ({"Retry-After": "1.5"}, 1.5),
+    ({"retry-after": "demain"}, 2),           # illisible: 2 s puis 4 s
+    ({}, 2),
+])
+def test_retry_after_is_capped_or_falls_back(monkeypatch, headers, expected):
+    _, sleeps = _groq_429(monkeypatch, [headers])
+    LLMClient()._call_openai_compatible(_provider(), [{"role": "user", "content": "x"}])
+    assert sleeps == [expected]
+
+
+def test_interval_is_configurable():
+    assert _config_value("ECOMMERCE_LLM_MIN_INTERVAL_SECS", ECOMMERCE_LLM_MIN_INTERVAL_SECS="10") == "10.0"
