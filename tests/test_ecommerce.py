@@ -229,10 +229,21 @@ def test_apify_error_returns_nothing(apify, capsys, error):
     assert "TikTok (Apify): erreur" in capsys.readouterr().out
 
 
-def test_failed_run_returns_nothing(apify, capsys):
-    apify(run={"status": "FAILED", "defaultDatasetId": "videos-ds"})
+@pytest.mark.parametrize("status", ["FAILED", "ABORTED"])
+def test_failed_run_returns_nothing(apify, capsys, status):
+    apify(run={"status": status, "defaultDatasetId": "videos-ds"}, videos=[_video("7000000000000000001")])
     assert ecommerce.collect_tiktok() == []
-    assert "statut FAILED" in capsys.readouterr().out
+    assert f"statut {status}" in capsys.readouterr().out
+
+
+def test_timed_out_run_keeps_the_partial_results_already_paid_for(apify, capsys):
+    # Run du 2026-11-24: TIMED-OUT après 300 s, 10 vidéos et 24 commentaires facturés dans le dataset
+    apify(run={"status": "TIMED-OUT", "defaultDatasetId": "videos-ds"}, videos=[_video("7000000000000000001")],
+          comments={"c7000000000000000001": [{"text": "link?"}]})
+    posts = ecommerce.collect_tiktok()
+    assert [p["id"] for p in posts] == ["tiktok:7000000000000000001"] and posts[0]["comments"] == ["link?"]
+    out = capsys.readouterr().out
+    assert "délai de 300 s dépassé, lecture des résultats partiels" in out and "ECOMMERCE_TIMEOUT_SECS" in out
 
 
 # --- Pré-filtre ---------------------------------------------------------------

@@ -235,8 +235,15 @@ def collect_tiktok() -> List[Dict[str, Any]]:
         if not run:
             print("  ⚠️ TikTok (Apify): aucun run renvoyé")
             return []
-        if run.get("status") != "SUCCEEDED":
-            print(f"  ⚠️ TikTok (Apify): run terminé avec le statut {run.get('status')}")
+        status = run.get("status")
+        if status == "TIMED-OUT":
+            # Délai dépassé (constaté le 2026-11-24: requêtes de recherche bloquées par TikTok,
+            # « Please login your account first »): les vidéos déjà récupérées sont dans le
+            # dataset et déjà facturées, on les lit.
+            print(f"  ⚠️ TikTok (Apify): délai de {config.ECOMMERCE_TIMEOUT_SECS} s dépassé, lecture des "
+                  f"résultats partiels déjà facturés (ECOMMERCE_TIMEOUT_SECS pour allonger le délai)")
+        elif status != "SUCCEEDED":
+            print(f"  ⚠️ TikTok (Apify): run terminé avec le statut {status}")
             return []
         videos = list(client.dataset(run["defaultDatasetId"]).list_items(limit=max_items).items)
         comments = _comments_by_video(client, videos)

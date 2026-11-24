@@ -719,6 +719,14 @@ MUTATIONS = [
      '"shares": _count(video.get("shareCount")),',
      '"shares": 0,',
      'tests/test_ecommerce.py'),
+    ('e-com: run TIMED-OUT jeté', 'ecommerce.py',
+     '        if status == "TIMED-OUT":',
+     '        if False:',
+     'tests/test_ecommerce.py'),
+    ('e-com: run FAILED lu quand même', 'ecommerce.py',
+     '        elif status != "SUCCEEDED":',
+     '        elif False:',
+     'tests/test_ecommerce.py'),
 ]
 
 
