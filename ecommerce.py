@@ -1,21 +1,24 @@
 """
 Pipeline e-commerce: détection de produits viraux sur TikTok (radar.py --ecommerce).
 
-1. Collecte: UN run de l'Actor Apify config.APIFY_TIKTOK_ACTOR_ID sur les
-   hashtags config.ECOMMERCE_HASHTAGS, au plus 15 commentaires par vidéo, sans
-   téléchargement de vidéo ni de couverture, plafond de facturation
+1. Collecte: UN run de l'Actor Apify config.APIFY_TIKTOK_ACTOR_ID, recherche de vidéos
+   (config.ECOMMERCE_SEARCH_QUERIES) de la dernière semaine (videoSearchDateFilter),
+   au plus config.ECOMMERCE_MAX_COMMENTS commentaires par vidéo, sans
+   téléchargement de vidéo ni de couverture, coût estimé avant le run, plafond de facturation
    config.ECOMMERCE_MAX_CHARGE_USD (APIFY_ECOM_MAX_COST_USD, défaut 0,50 $, minimum
    accepté par l'API Apify pour cet Actor) par run; coût réel: quelques centimes.
 2. Pré-filtre Python, AVANT tout appel IA (gratuit):
    - déjà vu ou déjà stocké dans leads.db -> ignoré;
    - vidéo de plus de 7 jours -> ignorée;
    - moins de 2 occurrences de signaux d'achat (légende + commentaires) -> ignorée.
-   Score de vélocité: les vidéos de moins de 72 h, à plus de 1,5 % de commentaires par
-   like et entre 2 000 et 50 000 likes (tendance naissante, avant saturation) passent
-   en tête, puis les autres par taux de commentaires décroissant.
+   Score de vélocité: les vidéos de moins de 72 h, entre 2 000 et 50 000 likes, à plus de
+   1,5 % de commentaires par like (sans commentaire compté: plus de 15 % de partages par
+   like, sinon au moins 1 000 vues par heure) sont des tendances naissantes (avant
+   saturation): elles passent en tête, puis les autres par taux de commentaires décroissant.
 3. Analyse de rentabilité et de risques par le QUALIFIER (LLMClient.qualify_product),
    avec les 5 derniers produits rejetés sur Telegram comme exemples négatifs.
-4. Stockage (table ecommerce_products) puis fiche Telegram si score >= 8, une seule fois,
+4. Stockage (table ecommerce_products) puis fiche Telegram si score >= ECOMMERCE_ALERT_SCORE
+   (7 par défaut), une seule fois,
    avec un lien d'affiliation (affiliate_matcher) et les boutons « ✅ Pépite » / « ❌ Rejeter ».
    Les clics sont lus au début du passage suivant (getUpdates, ecommerce_telegram.poll_feedback).
 
@@ -42,10 +45,12 @@ MAX_LLM_CHARS = 2500
 # --- Collecte TikTok ----------------------------------------------------------
 
 def tiktok_input() -> Dict[str, Any]:
-    """Input économique de l'Actor TikTok (noms de champs de sa page publique)."""
+    """Input économique de l'Actor TikTok (noms de champs de son schéma d'entrée)."""
     return {
-        "hashtags": list(config.ECOMMERCE_HASHTAGS),
-        "resultsPerPage": config.ECOMMERCE_RESULTS_PER_HASHTAG,
+        "searchQueries": list(config.ECOMMERCE_SEARCH_QUERIES),
+        "searchSection": "/video",
+        "videoSearchDateFilter": config.ECOMMERCE_SEARCH_DATE_FILTER,
+        "resultsPerPage": config.ECOMMERCE_RESULTS_PER_QUERY,
         "commentsPerPost": config.ECOMMERCE_MAX_COMMENTS,
         "shouldDownloadVideos": False,
         "shouldDownloadCovers": False,
@@ -56,6 +61,17 @@ def tiktok_input() -> Dict[str, Any]:
         "scrapeRelatedVideos": False,
         "proxyCountryCode": "None",
     }
+
+
+def estimated_cost() -> float:
+    """Coût maximal estimé d'un run (prix par événement de config.TIKTOK_EVENT_PRICES):
+    démarrage + par vidéo (résultat, filtre de date, commentaires)."""
+    prices = config.TIKTOK_EVENT_PRICES
+    per_video = prices["result"] + config.ECOMMERCE_MAX_COMMENTS * prices["comment-dataset-item"]
+    if config.ECOMMERCE_SEARCH_DATE_FILTER != "ALL_TIME":
+        per_video += prices["filter-applied"]
+    videos = len(config.ECOMMERCE_SEARCH_QUERIES) * config.ECOMMERCE_RESULTS_PER_QUERY
+    return round(prices["actor-start"] + videos * per_video, 4)
 
 
 _DATASET_RE = re.compile(r"/datasets/([A-Za-z0-9~_-]+)")
@@ -73,13 +89,14 @@ def comment_text(comment: Dict[str, Any]) -> str:
 
 
 def _comments_by_video(client, videos: List[Dict[str, Any]]) -> Dict[str, List[str]]:
-    """Commentaires de chaque vidéo, lus dans le(s) dataset(s) commentsDatasetURL.
+    """Commentaires de chaque vidéo, lus dans le(s) dataset(s) commentsDatasetUrl (nom
+    réel du champ; le schéma de l'Actor écrit commentsDatasetURL, accepté aussi).
     Dataset propre à une vidéo: tous ses commentaires lui reviennent. Dataset
     partagé: un commentaire est rattaché à la vidéo dont l'id apparaît dans ses
     champs de lien (videoWebUrl, awemeId...)."""
     by_dataset: Dict[str, List[str]] = {}
     for video in videos:
-        match = _DATASET_RE.search(str(video.get("commentsDatasetURL") or ""))
+        match = _DATASET_RE.search(str(video.get("commentsDatasetUrl") or video.get("commentsDatasetURL") or ""))
         if match:
             by_dataset.setdefault(match.group(1), []).append(str(video.get("id")))
     comments: Dict[str, List[str]] = {}
@@ -135,6 +152,7 @@ def normalize_video(video: Dict[str, Any], comments: List[str]) -> Optional[Dict
         "plays": video.get("playCount") or 0,
         "likes": _count(video.get("diggCount")),
         "comment_count": _count(video.get("commentCount")),
+        "shares": _count(video.get("shareCount")),
     }
 
 
@@ -146,18 +164,32 @@ def _count(value: Any) -> int:
 
 
 def velocity(post: Dict[str, Any], now: Optional[datetime] = None) -> Dict[str, Any]:
-    """Score de vélocité (gratuit, avant IA): âge en heures, ratio commentaires / likes,
-    et tendance naissante (< 72 h, ratio > 1,5 %, 2 000 à 50 000 likes)."""
+    """Score de vélocité (gratuit, avant IA). Tendance naissante: < 72 h, 2 000 à 50 000
+    likes et un signal d'engagement fort, choisi dans cet ordre:
+    - commentaires / likes > 1,5 % si la vidéo a des commentaires comptés;
+    - sinon partages / likes > 15 %;
+    - sinon (ni commentaires ni partages comptés) vues / âge en heures >= 1 000.
+    « signal » dit lequel a servi."""
     now = now or datetime.now(timezone.utc)
     likes, comments = _count(post.get("likes")), _count(post.get("comment_count"))
+    shares, plays = _count(post.get("shares")), _count(post.get("plays"))
     ratio = comments / likes if likes else 0.0
+    share_ratio = shares / likes if likes else 0.0
     created = post.get("created")
     age_hours = (now - created).total_seconds() / 3600 if created else None
-    emerging = (age_hours is not None and age_hours < config.ECOMMERCE_EMERGING_MAX_AGE_HOURS
-                and ratio > config.ECOMMERCE_EMERGING_MIN_COMMENT_RATIO
+    views_per_hour = plays / max(age_hours, 1.0) if age_hours is not None else 0.0
+    if comments:
+        signal, strong = "commentaires", ratio > config.ECOMMERCE_EMERGING_MIN_COMMENT_RATIO
+    elif shares:
+        signal, strong = "partages", share_ratio > config.ECOMMERCE_EMERGING_MIN_SHARE_RATIO
+    else:
+        signal, strong = "vues", views_per_hour >= config.ECOMMERCE_EMERGING_MIN_VIEWS_PER_HOUR
+    emerging = (age_hours is not None and age_hours < config.ECOMMERCE_EMERGING_MAX_AGE_HOURS and strong
                 and config.ECOMMERCE_EMERGING_MIN_LIKES <= likes <= config.ECOMMERCE_EMERGING_MAX_LIKES)
     return {"likes": likes, "comment_count": comments, "comment_ratio": round(ratio, 4),
-            "age_hours": round(age_hours, 1) if age_hours is not None else None, "emerging": emerging}
+            "share_ratio": round(share_ratio, 4), "views_per_hour": round(views_per_hour, 1),
+            "signal": signal, "age_hours": round(age_hours, 1) if age_hours is not None else None,
+            "emerging": emerging}
 
 
 def collect_tiktok() -> List[Dict[str, Any]]:
@@ -165,18 +197,31 @@ def collect_tiktok() -> List[Dict[str, Any]]:
     if not config.APIFY_TOKEN:
         print("  ⚠️ TikTok (Apify): APIFY_API_TOKEN absent, collecte ignorée")
         return []
-    if os.getenv("ECOMMERCE_MAX_CHARGE_USD"):
-        print("  ⚠️ TikTok (Apify): ECOMMERCE_MAX_CHARGE_USD est ignorée, utilisez APIFY_ECOM_MAX_COST_USD")
+    for old, new in (("ECOMMERCE_MAX_CHARGE_USD", "APIFY_ECOM_MAX_COST_USD"),
+                     ("ECOMMERCE_HASHTAGS", "ECOMMERCE_SEARCH_QUERIES"),
+                     ("ECOMMERCE_RESULTS_PER_HASHTAG", "ECOMMERCE_RESULTS_PER_QUERY")):
+        if os.getenv(old):
+            print(f"  ⚠️ TikTok (Apify): {old} est ignorée, utilisez {new}")
+    if config.ECOMMERCE_SEARCH_DATE_FILTER not in config.TIKTOK_SEARCH_DATE_FILTERS:
+        print(f"  ⚠️ TikTok (Apify): ECOMMERCE_SEARCH_DATE_FILTER={config.ECOMMERCE_SEARCH_DATE_FILTER!r} "
+              f"inconnu ({', '.join(config.TIKTOK_SEARCH_DATE_FILTERS)}), collecte ignorée")
+        return []
     if config.ECOMMERCE_MAX_CHARGE_USD < config.APIFY_ECOM_MIN_COST_USD:
         print(f"  ⚠️ TikTok (Apify): plafond {config.ECOMMERCE_MAX_CHARGE_USD} $ inférieur au minimum "
               f"de {config.APIFY_ECOM_MIN_COST_USD} $ accepté par l'Actor, collecte ignorée "
               f"(APIFY_ECOM_MAX_COST_USD)")
         return []
-    hashtags = config.ECOMMERCE_HASHTAGS
-    max_items = len(hashtags) * config.ECOMMERCE_RESULTS_PER_HASHTAG
-    print(f"  🎵 TikTok (Apify {config.APIFY_TIKTOK_ACTOR_ID}): {len(hashtags)} hashtag(s), "
-          f"{config.ECOMMERCE_RESULTS_PER_HASHTAG} vidéos et {config.ECOMMERCE_MAX_COMMENTS} commentaires "
-          f"max par vidéo, plafond {config.ECOMMERCE_MAX_CHARGE_USD} $...")
+    queries = config.ECOMMERCE_SEARCH_QUERIES
+    max_items = len(queries) * config.ECOMMERCE_RESULTS_PER_QUERY
+    estimate = estimated_cost()
+    print(f"  🎵 TikTok (Apify {config.APIFY_TIKTOK_ACTOR_ID}): {len(queries)} recherche(s) de vidéos "
+          f"({config.ECOMMERCE_SEARCH_DATE_FILTER}), {config.ECOMMERCE_RESULTS_PER_QUERY} vidéos et "
+          f"{config.ECOMMERCE_MAX_COMMENTS} commentaires max par vidéo, coût estimé {estimate} $, "
+          f"plafond {config.ECOMMERCE_MAX_CHARGE_USD} $...")
+    if estimate > config.ECOMMERCE_MAX_CHARGE_USD:
+        print(f"  ⚠️ TikTok (Apify): coût estimé {estimate} $ > plafond {config.ECOMMERCE_MAX_CHARGE_USD} $: "
+              f"Apify arrêtera le run au plafond et les dernières recherches seront incomplètes "
+              f"(baissez ECOMMERCE_RESULTS_PER_QUERY ou ECOMMERCE_MAX_COMMENTS)")
     try:
         client = scrapers.ApifyClient(config.APIFY_TOKEN)
         run = client.actor(config.APIFY_TIKTOK_ACTOR_ID).call(
@@ -240,14 +285,16 @@ def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> Li
             continue
         kept.append({**post, **velocity(post, now), "buy_signals": signals})
     # Tendances naissantes d'abord, puis taux de commentaires décroissant (tri stable)
-    kept.sort(key=lambda p: (not p["emerging"], -p["comment_ratio"]))
+    kept.sort(key=lambda p: (not p["emerging"], -p["comment_ratio"], -p["share_ratio"]))
     emerging = sum(1 for p in kept if p["emerging"])
     print(f"  🧹 Pré-filtre: {len(kept)} retenue(s) sur {len(posts)} — déjà vues: {counts['vu']}, "
           f"plus de {config.ECOMMERCE_MAX_AGE_DAYS} jours: {counts['ancien']}, "
           f"moins de {config.ECOMMERCE_MIN_SIGNALS} signaux d'achat: {counts['signaux']}")
     print(f"  🚀 Vélocité: {emerging} tendance(s) naissante(s) (< {config.ECOMMERCE_EMERGING_MAX_AGE_HOURS} h, "
-          f"> {config.ECOMMERCE_EMERGING_MIN_COMMENT_RATIO:.1%} de commentaires par like, "
-          f"{config.ECOMMERCE_EMERGING_MIN_LIKES}-{config.ECOMMERCE_EMERGING_MAX_LIKES} likes), analysée(s) en premier")
+          f"{config.ECOMMERCE_EMERGING_MIN_LIKES}-{config.ECOMMERCE_EMERGING_MAX_LIKES} likes, "
+          f"> {config.ECOMMERCE_EMERGING_MIN_COMMENT_RATIO:.1%} de commentaires par like, sinon "
+          f"> {config.ECOMMERCE_EMERGING_MIN_SHARE_RATIO:.0%} de partages par like, sinon "
+          f">= {config.ECOMMERCE_EMERGING_MIN_VIEWS_PER_HOUR} vues/h), analysée(s) en premier")
     return kept
 
 

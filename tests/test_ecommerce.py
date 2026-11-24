@@ -40,7 +40,8 @@ def _video(video_id, days_old=1, text="Magnetic cable organizer #tiktokmademebuy
     return {"id": video_id, "text": text, "createTimeISO": created.isoformat().replace("+00:00", "Z"),
             "webVideoUrl": f"https://www.tiktok.com/@someone/video/{video_id}?is_from_webapp=1",
             "authorMeta": {"name": "someone", "nickName": "Some One"}, "playCount": 1000,
-            "commentsDatasetURL": f"https://api.apify.com/v2/datasets/c{video_id}/items", **extra}
+            # nom réel du champ dans la sortie de l'Actor (run du 2026-11-24)
+            "commentsDatasetUrl": f"https://api.apify.com/v2/datasets/c{video_id}/items?signature=x", **extra}
 
 
 class FakeApify:
@@ -132,9 +133,11 @@ def test_tiktok_actor_input_is_economical(apify):
     call = fake.calls[0]
     assert call["actor"] == "clockworks/tiktok-scraper" == config.APIFY_TIKTOK_ACTOR_ID
     assert call["run_input"] == {
-        "hashtags": ["tiktokmademebuyit", "amazonfinds", "founditonamazon", "viralproducts"],
+        "searchQueries": ["tiktok made me buy it", "amazon finds", "found it on amazon", "viral products"],
+        "searchSection": "/video",
+        "videoSearchDateFilter": "PAST_WEEK",
         "resultsPerPage": 10,
-        "commentsPerPost": 15,
+        "commentsPerPost": 5,
         "shouldDownloadVideos": False, "shouldDownloadCovers": False,
         "shouldDownloadSlideshowImages": False, "shouldDownloadAvatars": False,
         "shouldDownloadMusicCovers": False,
@@ -164,17 +167,43 @@ def test_videos_are_normalized_with_their_comments_and_no_author(apify):
     assert "fan1" not in repr(first) and "Some One" not in repr(first)
 
 
-def test_comments_are_capped_at_15_per_video(apify):
+def test_comments_are_capped_per_video(apify):
     apify(videos=[_video("7000000000000000001")],
           comments={"c7000000000000000001": [{"text": f"want {i}"} for i in range(40)]})
     post = ecommerce.collect_tiktok()[0]
-    assert len(post["comments"]) == 15
+    assert len(post["comments"]) == config.ECOMMERCE_MAX_COMMENTS == 5
+
+
+@pytest.mark.parametrize("key", ["commentsDatasetUrl", "commentsDatasetURL"])
+def test_comments_dataset_link_is_read_under_both_spellings(apify, key):
+    # Le schéma de l'Actor écrit commentsDatasetURL, sa sortie réelle commentsDatasetUrl:
+    # l'ancien code ne lisait que la première forme et ne trouvait aucun commentaire.
+    video = _video("7000000000000000001")
+    url = video.pop("commentsDatasetUrl")
+    apify(videos=[{**video, key: url}], comments={"c7000000000000000001": [{"text": "link?"}]})
+    assert ecommerce.collect_tiktok()[0]["comments"] == ["link?"]
+
+
+def test_real_shared_comments_dataset_layout_is_split_by_video_url(apify):
+    # Forme constatée sur un vrai run: UN dataset pour toutes les vidéos, chaque
+    # commentaire relié à sa vidéo par videoWebUrl (champs cid, uniqueId, text...).
+    shared = "https://api.apify.com/v2/datasets/AbC123shared/items?signature=MC4w"
+    apify(videos=[_video("7106886660419259690", commentsDatasetUrl=shared),
+                  _video("7106886660419259691", commentsDatasetUrl=shared)],
+          comments={"AbC123shared": [
+              {"cid": "1", "uniqueId": "fan", "text": "where to buy?",
+               "videoWebUrl": "https://www.tiktok.com/@a/video/7106886660419259690"},
+              {"cid": "2", "uniqueId": "fan2", "text": "link pls",
+               "videoWebUrl": "https://www.tiktok.com/@b/video/7106886660419259691"}]})
+    posts = ecommerce.collect_tiktok()
+    assert [p["comments"] for p in posts] == [["where to buy?"], ["link pls"]]
+    assert "fan" not in repr(posts)
 
 
 def test_shared_comments_dataset_is_split_by_video(apify):
     shared = "https://api.apify.com/v2/datasets/shared/items"
-    apify(videos=[_video("7000000000000000001", commentsDatasetURL=shared),
-                  _video("7000000000000000002", commentsDatasetURL=shared)],
+    apify(videos=[_video("7000000000000000001", commentsDatasetUrl=shared),
+                  _video("7000000000000000002", commentsDatasetUrl=shared)],
           comments={"shared": [
               {"text": "link pls", "videoWebUrl": "https://www.tiktok.com/@a/video/7000000000000000002"},
               {"text": "where to buy", "awemeId": "7000000000000000001"},
@@ -247,7 +276,7 @@ def test_prefilter_keeps_only_new_recent_posts_with_two_signals(capsys):
 
 def test_prefilter_settings():
     assert config.ECOMMERCE_MIN_SIGNALS == 2 and config.ECOMMERCE_MAX_AGE_DAYS == 7
-    assert config.ECOMMERCE_MAX_COMMENTS == 15 and config.ECOMMERCE_MAX_CHARGE_USD == 0.50
+    assert config.ECOMMERCE_MAX_COMMENTS == 5 and config.ECOMMERCE_MAX_CHARGE_USD == 0.50
     assert set(config.ECOMMERCE_BUY_SIGNALS) == {"link", "where to buy", "buy", "price", "amazon", "lien",
                                                  "acheter", "prix", "need this", "want"}
 
@@ -374,15 +403,15 @@ def test_refused_answer_is_not_a_success(telegram):
     assert ecommerce_telegram.send_message("x") is False
 
 
-def test_only_score_8_and_above_is_sent_once(telegram):
+def test_only_score_7_and_above_is_sent_once(telegram):
     database.init_database()
-    for external_id, score in (("tiktok:1", 9), ("tiktok:2", 8), ("tiktok:3", 7), ("tiktok:4", 3)):
+    for external_id, score in (("tiktok:1", 9), ("tiktok:2", 7), ("tiktok:3", 6), ("tiktok:4", 3)):
         database.insert_product(_product(external_id, score))
     fake = telegram()
 
     assert ecommerce_telegram.notify_products() == 2
     sent = [r["body"]["text"] for r in fake.requests]
-    assert len(sent) == 2 and "9/10" in sent[0] and "8/10" in sent[1]
+    assert len(sent) == 2 and "9/10" in sent[0] and "7/10" in sent[1]
 
     assert ecommerce_telegram.notify_products() == 0      # jamais renvoyé (notified_at)
     assert len(fake.requests) == 2
@@ -403,8 +432,17 @@ def test_failed_send_is_not_marked_and_retried_next_time(telegram):
     assert len(fake.requests) == 1
 
 
-def test_alert_threshold_is_8():
-    assert config.ECOMMERCE_ALERT_SCORE == 8
+def test_alert_threshold_is_7_and_configurable():
+    assert config.ECOMMERCE_ALERT_SCORE == 7
+    assert _config_value("ECOMMERCE_ALERT_SCORE", ECOMMERCE_ALERT_SCORE="9") == "9"
+
+
+def test_alert_threshold_from_env_is_used(monkeypatch, telegram):
+    monkeypatch.setattr(config, "ECOMMERCE_ALERT_SCORE", 9)
+    database.init_database()
+    database.insert_product(_product("tiktok:1", 8))
+    fake = telegram()
+    assert ecommerce_telegram.notify_products() == 0 and fake.requests == []
 
 
 def test_notified_at_migration_is_safe(isolated):
@@ -819,10 +857,21 @@ def test_comments_are_capped_at_15_when_read_from_the_dataset(apify):
     # Plafond appliqué dès la lecture du dataset (pas seulement à la normalisation)
     fake = apify(comments={"c7000000000000000001": [{"text": f"want {i}"} for i in range(40)]})
     comments = ecommerce._comments_by_video(fake, [_video("7000000000000000001")])
-    assert comments == {"7000000000000000001": [f"want {i}" for i in range(15)]}
+    assert comments == {"7000000000000000001": [f"want {i}" for i in range(config.ECOMMERCE_MAX_COMMENTS)]}
 
 
 # --- Plafond Apify TikTok (minimum 0,50 $ imposé par l'API) -------------------
+
+def _config_value(name, **env):
+    """Valeur brute lue par config.py dans un processus neuf, sans jamais charger le vrai .env."""
+    import subprocess
+    clean = {k: v for k, v in os.environ.items() if not k.startswith(("ECOMMERCE_", "APIFY_ECOM_"))}
+    code = ("import dotenv; dotenv.load_dotenv = lambda *a, **k: False; import config; "
+            f"print(config.{name})")
+    out = subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(os.path.dirname(__file__)) or ".",
+                         env={**clean, **env}, capture_output=True, text=True, check=True)
+    return out.stdout.strip()
+
 
 def _config_cap(**env):
     """Valeur lue par config.py dans un processus neuf, sans jamais charger le vrai .env."""
@@ -843,8 +892,8 @@ def test_cap_defaults_to_the_apify_minimum_and_is_configurable():
 
 
 def test_volume_limits_stay_low_with_the_050_cap():
-    assert config.ECOMMERCE_RESULTS_PER_HASHTAG == 10 and config.ECOMMERCE_MAX_COMMENTS == 15
-    assert ecommerce.tiktok_input()["resultsPerPage"] == 10 and ecommerce.tiktok_input()["commentsPerPost"] == 15
+    assert config.ECOMMERCE_RESULTS_PER_QUERY == 10 and config.ECOMMERCE_MAX_COMMENTS == 5
+    assert ecommerce.tiktok_input()["resultsPerPage"] == 10 and ecommerce.tiktok_input()["commentsPerPost"] == 5
 
 
 def test_cap_below_the_apify_minimum_skips_the_run(apify, monkeypatch, capsys):
@@ -862,3 +911,87 @@ def test_old_cap_variable_is_reported_as_ignored(apify, monkeypatch, capsys):
     ecommerce.collect_tiktok()
     assert "ECOMMERCE_MAX_CHARGE_USD est ignorée, utilisez APIFY_ECOM_MAX_COST_USD" in capsys.readouterr().out
     assert fake.calls[0]["max_total_charge_usd"] == Decimal("0.5")
+
+
+# --- Vidéos récentes, volume et coût estimé -----------------------------------
+
+def test_search_settings_and_env_overrides():
+    assert config.ECOMMERCE_SEARCH_DATE_FILTER == "PAST_WEEK"
+    assert config.ECOMMERCE_SEARCH_DATE_FILTER in config.TIKTOK_SEARCH_DATE_FILTERS
+    assert _config_value("ECOMMERCE_SEARCH_QUERIES", ECOMMERCE_SEARCH_QUERIES=" car gadget , ,desk ") == \
+        "['car gadget', 'desk']"
+    assert _config_value("ECOMMERCE_RESULTS_PER_QUERY", ECOMMERCE_RESULTS_PER_QUERY="30") == "30"
+    assert _config_value("ECOMMERCE_MAX_COMMENTS", ECOMMERCE_MAX_COMMENTS="0") == "0"
+    assert _config_value("ECOMMERCE_SEARCH_DATE_FILTER", ECOMMERCE_SEARCH_DATE_FILTER="PAST_24_HOURS") == \
+        "PAST_24_HOURS"
+
+
+def test_default_volume_fits_under_the_050_cap():
+    # 4 recherches × 10 vidéos × (0,0037 + 0,0013 + 5 × 0,00125) + 0,001 démarrage
+    assert ecommerce.estimated_cost() == pytest.approx(0.451)
+    assert ecommerce.estimated_cost() < config.ECOMMERCE_MAX_CHARGE_USD
+
+
+def test_thirty_videos_per_query_does_not_fit_and_is_reported(apify, monkeypatch, capsys):
+    monkeypatch.setattr(config, "ECOMMERCE_RESULTS_PER_QUERY", 30)
+    monkeypatch.setattr(config, "ECOMMERCE_MAX_COMMENTS", 0)
+    assert ecommerce.estimated_cost() == pytest.approx(0.601)   # même sans commentaire
+    fake = apify(videos=[])
+    ecommerce.collect_tiktok()
+    out = capsys.readouterr().out
+    assert "coût estimé 0.601 $ > plafond 0.5 $" in out and "ECOMMERCE_RESULTS_PER_QUERY" in out
+    assert fake.calls[0]["max_items"] == 120 and fake.calls[0]["max_total_charge_usd"] == Decimal("0.5")
+
+
+def test_all_time_search_is_not_charged_for_the_date_filter(monkeypatch):
+    monkeypatch.setattr(config, "ECOMMERCE_SEARCH_DATE_FILTER", "ALL_TIME")
+    assert ecommerce.estimated_cost() == pytest.approx(0.001 + 40 * (0.0037 + 5 * 0.00125))
+
+
+def test_unknown_date_filter_skips_the_run(apify, monkeypatch, capsys):
+    monkeypatch.setattr(config, "ECOMMERCE_SEARCH_DATE_FILTER", "LAST_WEEK")
+    fake = apify(videos=[])
+    assert ecommerce.collect_tiktok() == [] and fake.calls == []
+    assert "ECOMMERCE_SEARCH_DATE_FILTER='LAST_WEEK' inconnu" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("old, new", [("ECOMMERCE_HASHTAGS", "ECOMMERCE_SEARCH_QUERIES"),
+                                      ("ECOMMERCE_RESULTS_PER_HASHTAG", "ECOMMERCE_RESULTS_PER_QUERY")])
+def test_old_hashtag_variables_are_reported_as_ignored(apify, monkeypatch, capsys, old, new):
+    monkeypatch.setenv(old, "x")
+    apify(videos=[])
+    ecommerce.collect_tiktok()
+    assert f"{old} est ignorée, utilisez {new}" in capsys.readouterr().out
+
+
+# --- Repli de la vélocité sans commentaire compté ----------------------------
+
+@pytest.mark.parametrize("comments, shares, plays, signal, emerging", [
+    (300, 0, 0, "commentaires", True),         # 3 % de commentaires: le signal principal
+    (100, 5000, 0, "commentaires", False),     # 1 % de commentaires: pas de repli sur les partages
+    (0, 2000, 0, "partages", True),            # 20 % de partages
+    (0, 1500, 0, "partages", False),           # 15 % pile: pas > 15 %
+    (0, 0, 24000, "vues", True),               # 1 000 vues/h sur 24 h
+    (0, 0, 23000, "vues", False),
+])
+def test_velocity_falls_back_to_shares_then_views(comments, shares, plays, signal, emerging):
+    post = {**_vpost("tiktok:f", hours=24, likes=10000, comments=comments), "shares": shares, "plays": plays}
+    v = ecommerce.velocity(post, now=NOW)
+    assert (v["signal"], v["emerging"]) == (signal, emerging)
+
+
+def test_fallback_still_needs_a_recent_video_with_moderate_likes():
+    old = {**_vpost("tiktok:o", hours=80, likes=10000, comments=0), "shares": 5000}
+    big = {**_vpost("tiktok:b", hours=24, likes=900000, comments=0), "shares": 500000}
+    assert not ecommerce.velocity(old, now=NOW)["emerging"]
+    assert not ecommerce.velocity(big, now=NOW)["emerging"]
+
+
+def test_fallback_settings():
+    assert config.ECOMMERCE_EMERGING_MIN_SHARE_RATIO == 0.15
+    assert config.ECOMMERCE_EMERGING_MIN_VIEWS_PER_HOUR == 1000
+
+
+def test_shares_come_from_the_actor_field(apify):
+    apify(videos=[_video("7000000000000000011", shareCount=321)])
+    assert ecommerce.collect_tiktok()[0]["shares"] == 321

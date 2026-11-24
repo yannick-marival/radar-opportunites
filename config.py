@@ -140,23 +140,33 @@ COLLECTION_LIMITS = {
 # Pipeline e-commerce (produits viraux TikTok): radar.py --ecommerce
 # ---------------------------------------------------------------------------
 APIFY_TIKTOK_ACTOR_ID = os.getenv("APIFY_TIKTOK_ACTOR_ID") or "clockworks/tiktok-scraper"
-ECOMMERCE_HASHTAGS = [
-    h.strip().lstrip("#") for h in (os.getenv("ECOMMERCE_HASHTAGS")
-                                    or "tiktokmademebuyit,amazonfinds,founditonamazon,viralproducts").split(",")
-    if h.strip()
+# Recherche de VIDÉOS (searchQueries + searchSection "/video") filtrée sur la dernière
+# semaine (videoSearchDateFilter): les hashtags n'ont ni tri ni filtre de date et
+# renvoyaient surtout des vidéos de 2022 (19 sur 20 de plus de 7 jours, run du 2026-11-24).
+ECOMMERCE_SEARCH_QUERIES = [
+    q.strip() for q in (os.getenv("ECOMMERCE_SEARCH_QUERIES")
+                        or "tiktok made me buy it,amazon finds,found it on amazon,viral products").split(",")
+    if q.strip()
 ]
-ECOMMERCE_RESULTS_PER_HASHTAG = int(os.getenv("ECOMMERCE_RESULTS_PER_HASHTAG") or "10")
-ECOMMERCE_MAX_COMMENTS = 15          # commentsPerPost de l'Actor (maxComments)
+TIKTOK_SEARCH_DATE_FILTERS = ("ALL_TIME", "PAST_24_HOURS", "PAST_WEEK", "PAST_MONTH", "LAST_3_MONTHS",
+                              "LAST_6_MONTHS")  # valeurs du schéma d'entrée de l'Actor
+ECOMMERCE_SEARCH_DATE_FILTER = os.getenv("ECOMMERCE_SEARCH_DATE_FILTER") or "PAST_WEEK"
+ECOMMERCE_RESULTS_PER_QUERY = int(os.getenv("ECOMMERCE_RESULTS_PER_QUERY") or "10")  # resultsPerPage
+ECOMMERCE_MAX_COMMENTS = int(os.getenv("ECOMMERCE_MAX_COMMENTS") or "5")  # commentsPerPost
 ECOMMERCE_MAX_AGE_DAYS = 7           # posts de moins de 7 jours (filtre Python sur createTimeISO)
+# Prix par événement de clockworks/tiktok-scraper (pricingInfo du run du 2026-11-24, en $):
+# l'estimation du coût d'un run en dépend. Les commentaires coûtent le plus cher: 323
+# commentaires = 0,40 $ sur un run de 0,50 $.
+TIKTOK_EVENT_PRICES = {"actor-start": 0.001, "result": 0.0037, "filter-applied": 0.0013,
+                       "comment-dataset-item": 0.00125}
 # Plafond de facturation Apify par run TikTok (max_total_charge_usd). L'API refuse moins de
 # 0,50 $ pour clockworks/tiktok-scraper (« Maximum cost per run is less than the allowed
-# minimum of $0.50 »). Le coût réel reste de quelques centimes: 10 vidéos par hashtag,
-# 15 commentaires par vidéo, aucun téléchargement.
+# minimum of $0.50 »). Apify arrête le run au plafond: au-delà, les vidéos sont perdues.
 APIFY_ECOM_MIN_COST_USD = 0.50
 ECOMMERCE_MAX_CHARGE_USD = float(os.getenv("APIFY_ECOM_MAX_COST_USD") or "0.50")
 ECOMMERCE_TIMEOUT_SECS = int(os.getenv("ECOMMERCE_TIMEOUT_SECS") or "300")
 ECOMMERCE_MIN_SIGNALS = 2            # occurrences de signaux d'achat exigées avant tout appel IA
-ECOMMERCE_ALERT_SCORE = 8            # alerte Telegram seulement si score >= 8
+ECOMMERCE_ALERT_SCORE = int(os.getenv("ECOMMERCE_ALERT_SCORE") or "7")  # fiche Telegram si score >= 7
 # Signaux d'achat cherchés dans la légende et les commentaires (insensible à la casse)
 ECOMMERCE_BUY_SIGNALS = ["where to buy", "need this", "link", "buy", "price", "amazon",
                          "lien", "acheter", "prix", "want"]
@@ -166,6 +176,11 @@ ECOMMERCE_EMERGING_MAX_AGE_HOURS = 72
 ECOMMERCE_EMERGING_MIN_COMMENT_RATIO = 0.015   # commentaires / likes > 1,5 %
 ECOMMERCE_EMERGING_MIN_LIKES = 2000
 ECOMMERCE_EMERGING_MAX_LIKES = 50000
+# Repli quand la vidéo n'a aucun commentaire compté (commentCount 0 ou absent): partages /
+# likes, puis vues par heure si les partages manquent aussi. Sur le run du 2026-11-24, le
+# ratio partages / likes est bien plus haut que celui des commentaires (souvent 10 à 60 %).
+ECOMMERCE_EMERGING_MIN_SHARE_RATIO = 0.15      # partages / likes > 15 %
+ECOMMERCE_EMERGING_MIN_VIEWS_PER_HOUR = 1000   # vues / âge en heures
 # Apprentissage: derniers produits rejetés (bouton « ❌ Rejeter ») montrés au QUALIFIER
 ECOMMERCE_REJECTED_EXAMPLES = 5
 ECOMMERCE_FEEDBACK_POLL_TIMEOUT = 1  # secondes de long polling getUpdates (court)

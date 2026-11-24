@@ -3,7 +3,7 @@ Notifications Telegram du pipeline e-commerce (produits viraux TikTok).
 
 - API HTTP officielle (https://api.telegram.org/bot{token}/sendMessage) via
   urllib de la bibliothèque standard: aucune dépendance.
-- Une fiche n'est envoyée que si score >= config.ECOMMERCE_ALERT_SCORE et si le
+- Une fiche n'est envoyée que si score >= config.ECOMMERCE_ALERT_SCORE (.env, 7 par défaut) et si le
   produit n'a jamais été notifié (colonne notified_at, remplie seulement quand
   Telegram répond OK).
 - Token ou chat_id absent, erreur réseau ou réponse refusée: avertissement dans

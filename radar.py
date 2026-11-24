@@ -595,7 +595,7 @@ def main():
         "--ecommerce",
         action="store_true",
         help="Pipeline e-commerce: produits viraux TikTok (Apify), pré-filtre des signaux d'achat, "
-             "analyse de rentabilité, fiche Telegram si score >= 8 (avec --dry-run: démo, aucun appel)"
+             "analyse de rentabilité, fiche Telegram si score >= ECOMMERCE_ALERT_SCORE, 7 par défaut (avec --dry-run: démo, aucun appel)"
     )
 
     parser.add_argument(
