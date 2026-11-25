@@ -129,6 +129,14 @@ def test_every_action_is_pinned_to_a_commit():
         assert re.fullmatch(r"actions/[\w-]+@[0-9a-f]{40}", ref), ref
 
 
+def test_actions_run_on_node_24():
+    """Versions dont l'action.yml déclare runs.using: node24 (vérifié le 2026-11-25)."""
+    assert re.findall(r"uses:\s*(\S+) # (v\S+)", WORKFLOW) == [
+        ("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "v7.0.1"),
+        ("actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0", "v7.1.0"),
+        ("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", "v7.0.2")]
+
+
 def test_database_never_published_in_clear_nor_committed_on_current_branch():
     assert "leads.db\n" not in WORKFLOW.replace("path: leads.db", "")  # pas d'artefact de la base
     assert not re.search(r"path:\s*leads\.db", WORKFLOW)

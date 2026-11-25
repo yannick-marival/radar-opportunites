@@ -1263,7 +1263,7 @@ MUTATIONS = [
      '',
      'tests/test_schedule_gate.py'),
     ('lot5: action non épinglée', '.github/workflows/radar.yml',
-     'actions/checkout@11d5960a326750d5838078e36cf38b85af677262',
+     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
      'actions/checkout@v4',
      'tests/test_schedule_gate.py'),
     ('lot5: base en artefact', '.github/workflows/radar.yml',
