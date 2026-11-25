@@ -80,6 +80,8 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(scrapers, "DDGS", _blocked)
     monkeypatch.setattr(scrapers, "ApifyClient", _blocked)  # jamais de run Apify payant
     scrapers.reset_run_stats()  # compteurs du passage propres à chaque test
+    import budget
+    budget.reset_session()  # coût Apify du passage propre à chaque test
     import urllib.request
     monkeypatch.setattr(urllib.request, "urlopen", _blocked)  # Telegram e-commerce (urllib)
     monkeypatch.setattr(config, "DDG_RETRY_PAUSE", 0)

@@ -176,6 +176,8 @@ def init_database():
             except sqlite3.OperationalError:
                 pass
 
+        _ensure_run_costs(conn)
+
         # Purge automatique des opportunités anciennes (NLPD compliance)
         purge_old_opportunities(conn)
 
@@ -496,6 +498,48 @@ def recent_rejected_products(limit: int) -> List[Dict[str, Any]]:
         product["search_keywords"] = json.loads(product["search_keywords"] or "[]")
         products.append(product)
     return products
+
+
+# --- Comptabilité des passages (budget.py) ------------------------------------
+
+def _ensure_run_costs(conn):
+    """Table run_costs: un passage réel par ligne, sans pseudo ni texte de post."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS run_costs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            mode TEXT NOT NULL,
+            apify_cost_usd REAL NOT NULL DEFAULT 0,
+            llm_cost_usd REAL NOT NULL DEFAULT 0,
+            items_analyzed INTEGER NOT NULL DEFAULT 0,
+            alerts_sent INTEGER NOT NULL DEFAULT 0
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_run_costs_timestamp ON run_costs(timestamp)")
+
+
+def record_run_cost(mode: str, apify_cost_usd: float, llm_cost_usd: float,
+                    items_analyzed: int, alerts_sent: int):
+    """Enregistre le coût d'un passage (date UTC)."""
+    with get_db() as conn:
+        _ensure_run_costs(conn)
+        conn.execute("""
+            INSERT INTO run_costs (mode, apify_cost_usd, llm_cost_usd, items_analyzed, alerts_sent)
+            VALUES (?, ?, ?, ?, ?)
+        """, (mode, float(apify_cost_usd or 0), float(llm_cost_usd or 0), int(items_analyzed or 0),
+              int(alerts_sent or 0)))
+        conn.commit()
+
+
+def costs_since_days(days: int) -> float:
+    """Dépense totale (Apify + LLM) des passages des `days` derniers jours."""
+    with get_db() as conn:
+        _ensure_run_costs(conn)
+        row = conn.execute("""
+            SELECT COALESCE(SUM(apify_cost_usd + llm_cost_usd), 0) AS total FROM run_costs
+            WHERE timestamp >= datetime('now', ?)
+        """, (f"-{int(days)} days",)).fetchone()
+    return float(row["total"])
 
 
 def get_state(key: str, default: str = "0") -> str:

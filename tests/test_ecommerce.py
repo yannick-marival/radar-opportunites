@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import budget
 import config
 import database
 import ecommerce
@@ -1161,3 +1162,92 @@ def test_creator_replies_do_not_use_up_the_comment_quota(apify):
           comments={"c7000000000000000001": [{"text": "link in bio", "uniqueId": "someone"}] * 3
                     + [{"text": f"want {i}", "uniqueId": f"fan{i}"} for i in range(10)]})
     assert len(ecommerce.collect_tiktok()[0]["comments"]) == config.ECOMMERCE_MAX_COMMENTS
+
+
+# --- Gouvernance financière (lot 1): coût réel et coupe-circuit -------------------
+
+def _run_cost_rows():
+    with database.get_db() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT mode, apify_cost_usd, llm_cost_usd, items_analyzed, alerts_sent FROM run_costs")]
+
+
+def _one_video_run(apify, **run):
+    now = datetime.now(timezone.utc)
+    video = _video("7000000000000000001")
+    video["createTimeISO"] = (now - timedelta(days=1)).isoformat()
+    return apify(videos=[video], comments={"c7000000000000000001": [{"text": "link?"}]},
+                 run={"status": "SUCCEEDED", "defaultDatasetId": "videos-ds", **run})
+
+
+def test_ecommerce_run_records_the_real_apify_cost(monkeypatch, apify, telegram, capsys):
+    _one_video_run(apify, usageTotalUsd=0.081)
+    monkeypatch.setattr(LLMClient, "qualify_product", lambda self, text, rejected=None: dict(ANALYSIS))
+    telegram()
+    ecommerce.run_ecommerce()
+    assert _run_cost_rows() == [{"mode": "ecommerce", "apify_cost_usd": 0.081, "llm_cost_usd": 0.0,
+                                 "items_analyzed": 1, "alerts_sent": 1}]
+    out = capsys.readouterr().out
+    assert "💵 TikTok (Apify): coût du run 0.0810 $" in out
+    assert "💰 Budget: 0.0810 $ dépensés sur 7 jours, plafond 2.00 $" in out
+
+
+def test_ecommerce_missing_apify_cost_counts_the_cap(monkeypatch, apify, telegram):
+    _one_video_run(apify)
+    monkeypatch.setattr(LLMClient, "qualify_product", lambda self, text, rejected=None: None)
+    telegram()
+    ecommerce.run_ecommerce()
+    assert _run_cost_rows()[0]["apify_cost_usd"] == config.ECOMMERCE_MAX_CHARGE_USD == 0.5
+
+
+@pytest.mark.parametrize("status", ["TIMED-OUT", "FAILED"])
+def test_a_launched_run_is_billed_whatever_its_status(apify, status):
+    apify(run={"status": status, "defaultDatasetId": "videos-ds", "usageTotalUsd": 0.2})
+    ecommerce.collect_tiktok()
+    assert budget.SESSION["apify_usd"] == 0.2
+
+
+def test_ecommerce_cost_is_recorded_even_when_the_analysis_crashes(monkeypatch, apify, telegram):
+    _one_video_run(apify, usageTotalUsd=0.12)
+
+    def crash(self, text, rejected=None):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(LLMClient, "qualify_product", crash)
+    telegram()
+    with pytest.raises(RuntimeError):
+        ecommerce.run_ecommerce()
+    assert _run_cost_rows()[0]["apify_cost_usd"] == 0.12
+
+
+def test_breaker_skips_the_paid_tiktok_run(apify, capsys):
+    database.init_database()
+    database.record_run_cost("ecommerce", 1.6, 0.0, 0, 0)
+    fake = apify(videos=[_video("7000000000000000001")])
+    assert ecommerce.collect_tiktok() == []
+    assert not [c for c in fake.calls if "actor" in c]
+    assert "🛑 TikTok (Apify): coupe-circuit budgétaire, 1.60 $ dépensés sur 7 jours + 0.50 $" in \
+        capsys.readouterr().out
+
+
+def test_breaker_lets_the_run_through_under_the_budget(apify):
+    database.init_database()
+    database.record_run_cost("ecommerce", 1.5, 0.0, 0, 0)
+    fake = apify(videos=[_video("7000000000000000001")])
+    ecommerce.collect_tiktok()
+    assert [c for c in fake.calls if "actor" in c]
+
+
+def test_blocked_ecommerce_pass_still_records_a_zero_cost_run(monkeypatch, apify, telegram):
+    database.init_database()
+    database.record_run_cost("radar", 2.0, 0.0, 0, 0)
+    apify(videos=[_video("7000000000000000001")])
+    telegram()
+    stats = ecommerce.run_ecommerce()
+    assert stats["collected"] == 0
+    assert _run_cost_rows()[1] == {"mode": "ecommerce", "apify_cost_usd": 0.0, "llm_cost_usd": 0.0,
+                                   "items_analyzed": 0, "alerts_sent": 0}
+
+
+def test_ecommerce_dry_run_never_records_costs(isolated):
+    ecommerce.run_ecommerce(dry_run=True)
+    assert not os.path.exists(isolated)

@@ -210,3 +210,11 @@ AFFILIATES_EXAMPLE_PATH = "affiliates.example.json"
 
 # Database
 DB_PATH = "leads.db"
+
+# Gouvernance financière (budget.py, weekly_report.py)
+# Budget de dépense (Apify + LLM) sur 7 jours glissants, tous modes confondus. Un run
+# Apify payant est sauté si dépense des 7 jours + plafond du run > ce budget; les
+# sources gratuites et l'analyse LLM continuent.
+WEEKLY_MAX_BUDGET_USD = float(os.getenv("WEEKLY_MAX_BUDGET_USD") or "2.0")
+# --weekly-report: opportunités comptées dans le coût par opportunité et le Top 3
+WEEKLY_REPORT_MIN_SCORE = int(os.getenv("WEEKLY_REPORT_MIN_SCORE") or "7")

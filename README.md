@@ -107,6 +107,17 @@ Pipeline séparé du radar freelance (`ecommerce.py`, `ecommerce_telegram.py`, t
 
 NLPD : ni pseudo d'auteur ni pseudo de commentateur n'est envoyé au LLM ni stocké ; le texte des commentaires est envoyé au LLM mais jamais stocké ; le lien de la vidéo (qui contient le pseudo de l'auteur) est stocké et envoyé sur Telegram. Purge après 90 jours.
 
+### Budget hebdomadaire et bilan du dimanche
+
+```bash
+python radar.py --weekly-report            # bilan des 7 derniers jours envoyé sur Telegram
+python radar.py --weekly-report --dry-run  # bilan affiché, rien envoyé, leads.db ouvert en lecture seule
+```
+
+- **Comptabilité** (`budget.py`, table `run_costs` de `leads.db`) : chaque passage réel du radar et de `--ecommerce` enregistre une ligne : date (UTC), mode, coût Apify, coût LLM, éléments analysés, alertes envoyées. Ni pseudo, ni texte de post. Le coût Apify est le champ `usageTotalUsd` renvoyé par l'API Apify pour chaque run ; s'il manque, le **plafond du run** est compté (on surestime plutôt que de sous-estimer). Un run lancé est compté quel que soit son statut (`TIMED-OUT`, `FAILED`), et le passage est enregistré même s'il plante ensuite. Les `--dry-run` n'enregistrent rien.
+- **Coupe-circuit** : `WEEKLY_MAX_BUDGET_USD` (défaut **2.0** $) sur 7 jours glissants, **tous modes confondus**. Avant chaque run Apify payant (TikTok de `--ecommerce`, Reddit et X du radar), si la dépense des 7 jours (passages enregistrés + runs déjà lancés pendant ce passage) **atteint** le budget, ou le **dépasserait avec le plafond du run à venir** (0,50 $ pour TikTok, 0,25 $ par niche pour Reddit), le run est sauté avec un message `🛑`. Hacker News, DuckDuckGo et l'analyse LLM continuent. Les anciens collecteurs sans plafond (X, TikTok et Instagram via Apify dans le radar principal) ne sont sautés qu'une fois le budget atteint. Le budget est partagé : un radar principal qui lance Reddit via Apify sur plusieurs niches peut bloquer le run TikTok de `--ecommerce`.
+- **Bilan** (`weekly_report.py`) : dépenses de la semaine (total, Apify, LLM, détail par mode), budget consommé, **coût par opportunité** notée ≥ `WEEKLY_REPORT_MIN_SCORE` (défaut **7**, radar et e-commerce confondus) et **Top 3** (meilleur score d'abord ; à score égal, la plus récente), avec un lien vers chaque source. Message HTML échappé ; seuls les liens `http(s)` sont gardés.
+
 ### 5. Tableau de bord
 
 ```bash
@@ -134,6 +145,8 @@ radar-opportunites/
 ├── ecommerce.py           # Pipeline produits viraux TikTok (--ecommerce)
 ├── ecommerce_telegram.py  # Fiches produit Telegram (--test-telegram), feedback getUpdates
 ├── affiliate_matcher.py   # Liens d'affiliation (affiliates.json, ignoré par git)
+├── budget.py              # Coût des passages (run_costs) et coupe-circuit hebdomadaire Apify
+├── weekly_report.py       # Bilan hebdomadaire Telegram (--weekly-report)
 ├── affiliates.example.json # Modèle de règles d'affiliation
 ├── radar.py               # Orchestrateur
 ├── dashboard.py           # CRM Flask

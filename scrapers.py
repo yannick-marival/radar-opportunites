@@ -17,6 +17,7 @@ try:
 except ImportError:
     # Fallback to old package name
     from duckduckgo_search import DDGS
+import budget
 import config
 import database
 
@@ -193,7 +194,10 @@ def scrape_tiktok(query: str) -> List[Dict[str, Any]]:
         }
 
         print(f"  🎵 TikTok: Lancement de la recherche pour '{query}'...")
+        if budget.apify_blocked(0.0, "TikTok (Apify)"):
+            return []
         run = client.actor(config.APIFY_ACTORS["tiktok"]).call(run_input=run_input)
+        budget.add_apify_cost(run, None, "TikTok (Apify)")
 
         results = []
         for item in client.dataset(run["defaultDatasetId"]).iterate_items():
@@ -236,7 +240,10 @@ def scrape_instagram(hashtags: List[str]) -> List[Dict[str, Any]]:
         }
 
         print(f"  📸 Instagram: Lancement de la recherche sur {len(hashtags)} hashtags...")
+        if budget.apify_blocked(0.0, "Instagram (Apify)"):
+            return []
         run = client.actor(config.APIFY_ACTORS["instagram"]).call(run_input=run_input)
+        budget.add_apify_cost(run, None, "Instagram (Apify)")
 
         results = []
         for item in client.dataset(run["defaultDatasetId"]).iterate_items():
@@ -279,7 +286,10 @@ def scrape_x_apify(query: str) -> List[Dict[str, Any]]:
         }
 
         print(f"  🐦 X (Apify): Lancement de la recherche pour '{query}'...")
+        if budget.apify_blocked(0.0, "X (Apify)"):
+            return []
         run = client.actor(config.APIFY_ACTORS["x_twitter"]).call(run_input=run_input)
+        budget.add_apify_cost(run, None, "X (Apify)")
 
         results = []
         skipped = 0
@@ -599,6 +609,8 @@ def scrape_reddit_apify(keywords: List[str], subreddits: List[str]) -> List[Dict
     max_items = len(subreddits) * config.COLLECTION_LIMITS["reddit"]
     print(f"  👽 Reddit (Apify {actor_id}): {len(subreddits)} subreddit(s) en /new/, "
           f"{len(keywords)} mot(s)-clé(s), {config.COLLECTION_LIMITS['reddit']} posts max par subreddit...")
+    if budget.apify_blocked(config.APIFY_REDDIT_MAX_CHARGE_USD, "Reddit (Apify)"):
+        return []
     try:
         client = ApifyClient(config.APIFY_TOKEN)
         run = client.actor(actor_id).call(
@@ -612,6 +624,7 @@ def scrape_reddit_apify(keywords: List[str], subreddits: List[str]) -> List[Dict
         if not run:
             print("  ⚠️ Reddit (Apify): aucun run renvoyé, Reddit ignoré")
             return []
+        budget.add_apify_cost(run, config.APIFY_REDDIT_MAX_CHARGE_USD, "Reddit (Apify)")
         status = run.get("status")
         if status != "SUCCEEDED":
             print(f"  ⚠️ Reddit (Apify): run terminé avec le statut {status}, Reddit ignoré")

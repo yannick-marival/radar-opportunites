@@ -9,6 +9,7 @@ import re
 import sys
 import tempfile
 from datetime import datetime
+import budget
 import config
 import database
 import scrapers
@@ -316,6 +317,21 @@ def _run_explain():
     return counts
 
 
+# Compteurs du passage réel, enregistrés dans run_costs même après une erreur
+RUN_TOTALS = {"analyzed": 0, "alerts": 0}
+
+
+def _record_radar_run():
+    """Coût du passage (Apify + LLM) dans run_costs. Le client LLM n'existe pas si le
+    démarrage a été refusé: coût LLM 0."""
+    client = ai_qualifier._llm_client
+    try:
+        budget.record_run("radar", client.total_cost if client else 0.0,
+                          RUN_TOTALS["analyzed"], RUN_TOTALS["alerts"])
+    except Exception as e:
+        print(f"⚠️ Coût du passage non enregistré dans run_costs: {e}")
+
+
 def run_radar(dry_run: bool = False):
     """
     Exécute un cycle complet du radar d'opportunités avec rotation des requêtes.
@@ -326,7 +342,12 @@ def run_radar(dry_run: bool = False):
             leads.db n'est ni lu ni écrit.
     """
     if not dry_run:
-        return _run_radar(dry_run=False)
+        budget.reset_session()
+        RUN_TOTALS.update(analyzed=0, alerts=0)
+        try:
+            return _run_radar(dry_run=False)
+        finally:
+            _record_radar_run()
 
     real_db_path = config.DB_PATH
     with tempfile.TemporaryDirectory(prefix="radar-dry-run-") as tmpdir:
@@ -557,6 +578,9 @@ def _run_radar(dry_run: bool):
     print_review_report()
     if not dry_run:
         print(f"💰 Coût LLM total du passage: ${ai_qualifier._get_llm_client().total_cost:.6f}")
+        print(f"💵 Coût Apify du passage: ${budget.SESSION['apify_usd']:.4f}")
+    # Lu par _record_radar_run (passage réel seulement; en dry-run rien n'est enregistré)
+    RUN_TOTALS.update(analyzed=total_collected, alerts=total_notified + total_resent)
 
     # Statistiques de la base de données
     stats = database.get_stats()
@@ -599,6 +623,13 @@ def main():
     )
 
     parser.add_argument(
+        "--weekly-report",
+        action="store_true",
+        help="Bilan des 7 derniers jours sur Telegram: dépenses (run_costs), coût par opportunité "
+             ">= WEEKLY_REPORT_MIN_SCORE et Top 3 (avec --dry-run: affiché, rien envoyé, base en lecture seule)"
+    )
+
+    parser.add_argument(
         "--test-telegram",
         action="store_true",
         help="Envoie une fiche produit de démonstration sur Telegram (ni Apify, ni leads.db)"
@@ -611,11 +642,16 @@ def main():
         parser.error("--test-telegram s'utilise seul")
     if args.ecommerce and args.explain:
         parser.error("--ecommerce et --explain ne se combinent pas")
+    if args.weekly_report and (args.ecommerce or args.explain or args.test_telegram):
+        parser.error("--weekly-report se combine seulement avec --dry-run")
 
     try:
         if args.test_telegram:
             import ecommerce_telegram
             sys.exit(0 if ecommerce_telegram.send_test_card() else 1)
+        elif args.weekly_report:
+            import weekly_report
+            sys.exit(0 if weekly_report.run_weekly_report(dry_run=args.dry_run) else 1)
         elif args.ecommerce:
             import ecommerce
             ecommerce.run_ecommerce(dry_run=args.dry_run)

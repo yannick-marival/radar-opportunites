@@ -36,6 +36,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
+import budget
 import config
 import database
 import ecommerce_telegram
@@ -232,6 +233,9 @@ def collect_tiktok() -> List[Dict[str, Any]]:
         print(f"  ⚠️ TikTok (Apify): coût estimé {estimate} $ > plafond {config.ECOMMERCE_MAX_CHARGE_USD} $: "
               f"Apify arrêtera le run au plafond et les dernières recherches seront incomplètes "
               f"(baissez ECOMMERCE_RESULTS_PER_QUERY ou ECOMMERCE_MAX_COMMENTS)")
+    # Coupe-circuit: le run peut coûter jusqu'à son plafond
+    if budget.apify_blocked(config.ECOMMERCE_MAX_CHARGE_USD, "TikTok (Apify)"):
+        return []
     try:
         client = scrapers.ApifyClient(config.APIFY_TOKEN)
         run = client.actor(config.APIFY_TIKTOK_ACTOR_ID).call(
@@ -245,6 +249,9 @@ def collect_tiktok() -> List[Dict[str, Any]]:
         if not run:
             print("  ⚠️ TikTok (Apify): aucun run renvoyé")
             return []
+        # Run lancé = facturé, quel que soit son statut
+        cost = budget.add_apify_cost(run, config.ECOMMERCE_MAX_CHARGE_USD, "TikTok (Apify)")
+        print(f"  💵 TikTok (Apify): coût du run {cost:.4f} $")
         status = run.get("status")
         if status == "TIMED-OUT":
             # Délai dépassé (constaté le 2026-11-24: requêtes de recherche bloquées par TikTok,
@@ -402,6 +409,19 @@ def _run_ecommerce(dry_run: bool) -> Dict[str, int]:
             print(f"❌ Démarrage refusé: {e}")
             raise SystemExit(1)
     database.init_database()
+    budget.reset_session()
+    stats = {"collected": 0, "candidates": 0, "analysed": 0, "stored": 0, "notified": 0}
+    try:
+        return _ecommerce_pass(client, stats, dry_run)
+    finally:
+        if not dry_run:
+            # Même après une erreur: un run Apify lancé est facturé et compte dans le budget
+            budget.record_run("ecommerce", client.total_cost, stats["analysed"], stats["notified"])
+            print(f"💰 Budget: {database.costs_since_days(7):.4f} $ dépensés sur 7 jours, plafond "
+                  f"{config.WEEKLY_MAX_BUDGET_USD:.2f} $ (WEEKLY_MAX_BUDGET_USD)")
+
+
+def _ecommerce_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, int]:
     # Clics « ✅ Pépite » / « ❌ Rejeter » depuis le dernier passage (aucun appel en dry-run)
     ecommerce_telegram.poll_feedback(dry_run=dry_run)
     rejected = database.recent_rejected_products(config.ECOMMERCE_REJECTED_EXAMPLES)
@@ -410,8 +430,7 @@ def _run_ecommerce(dry_run: bool) -> Dict[str, int]:
 
     posts = demo_posts() if dry_run else collect_tiktok()
     candidates = prefilter(posts)
-    stats = {"collected": len(posts), "candidates": len(candidates), "analysed": 0, "stored": 0,
-             "notified": 0}
+    stats.update(collected=len(posts), candidates=len(candidates))
 
     last_call = None
     for post in candidates:

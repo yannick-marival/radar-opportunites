@@ -43,3 +43,6 @@ def test_dry_run_calls_no_api_and_leaves_configured_db_alone(monkeypatch, capsys
     # Le pipeline a bien tourné jusqu'au bout sur la base temporaire
     assert "Nouvelles opportunités: 3" in out
     assert "alerte(s) Telegram simulée(s)" in out
+    # Compteurs lus par run_costs après un passage réel (le dry-run n'enregistre rien)
+    collected = int(out.split("📡 Posts collectés: ")[1].split()[0])
+    assert collected > 0 and radar.RUN_TOTALS["analyzed"] == collected

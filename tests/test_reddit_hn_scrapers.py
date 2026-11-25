@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 import requests
 
+import budget
 import config
 import dashboard
 import database
@@ -470,3 +471,66 @@ def test_comment_items_are_dropped_even_with_a_title_and_text():
                "selfText": "me too", "permalink": "/r/forhire/comments/1qw5kwf/x/m3abc99/"}
     assert scrapers.normalize_reddit_item(comment) is None
     assert scrapers.normalize_reddit_item({**comment, "type": "post"}) is not None
+
+
+# --- Gouvernance financière (lot 1): coût réel et coupe-circuit Apify -------------
+
+def test_reddit_run_cost_is_added_to_the_pass(apify):
+    apify(run={"status": "SUCCEEDED", "defaultDatasetId": "default-ds", "usageTotalUsd": 0.07})
+    scrapers.scrape_reddit_apify(KEYWORDS, SUBS)
+    assert budget.SESSION["apify_usd"] == 0.07
+
+
+def test_reddit_run_without_cost_counts_its_cap_even_when_unsuccessful(apify):
+    apify(run={"status": "FAILED", "defaultDatasetId": "default-ds"})
+    assert scrapers.scrape_reddit_apify(KEYWORDS, SUBS) == []
+    assert budget.SESSION["apify_usd"] == config.APIFY_REDDIT_MAX_CHARGE_USD == 0.25
+
+
+def test_breaker_skips_the_paid_reddit_run_but_not_hacker_news(apify, capsys):
+    database.init_database()
+    database.record_run_cost("ecommerce", 1.8, 0.0, 0, 0)
+    fake = apify()
+    assert scrapers.scrape_reddit_apify(KEYWORDS, SUBS) == []
+    assert fake.calls == []
+    assert "🛑 Reddit (Apify): coupe-circuit budgétaire, 1.80 $ dépensés sur 7 jours + 0.25 $" in \
+        capsys.readouterr().out
+
+
+class FakeXApify:
+    def __init__(self, run):
+        self.run, self.calls = run, []
+
+    def __call__(self, token):
+        return self
+
+    def actor(self, actor_id):
+        fake = self
+
+        class Actor:
+            def call(self, **kwargs):
+                fake.calls.append(actor_id)
+                return fake.run
+        return Actor()
+
+    def dataset(self, dataset_id):
+        return SimpleNamespace(iterate_items=lambda: iter([]))
+
+
+@pytest.mark.parametrize("scrape, arg, label", [
+    ("scrape_x_apify", "crm", "X (Apify)"),
+    ("scrape_tiktok", "crm", "TikTok (Apify)"),
+    ("scrape_instagram", ["crm"], "Instagram (Apify)"),
+])
+def test_uncapped_apify_runs_add_their_cost_and_stop_once_the_budget_is_reached(monkeypatch, capsys,
+                                                                               scrape, arg, label):
+    monkeypatch.setattr(config, "APIFY_TOKEN", "apify-test-token")
+    fake = FakeXApify({"defaultDatasetId": "x-ds", "usageTotalUsd": 0.3})
+    monkeypatch.setattr(scrapers, "ApifyClient", fake)
+    getattr(scrapers, scrape)(arg)
+    assert budget.SESSION["apify_usd"] == 0.3 and len(fake.calls) == 1
+    database.init_database()
+    database.record_run_cost("radar", 1.7, 0.0, 0, 0)               # 1,7 + 0,3 du passage = 2,0 atteint
+    assert getattr(scrapers, scrape)(arg) == []
+    assert len(fake.calls) == 1
+    assert f"🛑 {label}: coupe-circuit budgétaire" in capsys.readouterr().out
