@@ -14,8 +14,10 @@ Pipeline gratuit --trends (radar.py --trends): tendances produits et idées de M
    - Product Hunt, flux Atom public (www.producthunt.com/feed): nouveaux produits et
      outils lancés. Le nom de l'auteur du flux n'est jamais lu.
    - Google News US, flux RSS de recherche (news.google.com/rss/search, hl=en-US,
-     gl=US, une requête par config.TRENDS_GNEWS_QUERIES, limitée aux derniers jours):
-     tendances produits grand public, croisées ensuite avec l'indice Google Suggest CH/FR.
+     gl=US, une requête par config.TRENDS_GNEWS_QUERIES, limitée aux derniers jours; par
+     défaut une seule, ciblée sur les ruptures et la viralité): tendances produits grand
+     public, croisées ensuite avec l'indice Google Suggest CH/FR. Pas de recherche de prix
+     (price_probe): un titre d'article ne nomme pas un produit précis.
      Le flux est réservé par Google à un usage personnel et non commercial.
    Un flux RSS en erreur (HTTP, réseau, XML invalide): avertissement, flux ignoré, le
    reste du passage continue. XML avec DTD ou de plus de TRENDS_RSS_MAX_BYTES refusé.
@@ -586,9 +588,10 @@ def _trends_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, int]
         if dry_run:
             analysis = demo_analysis(post)
         else:
-            # Prix réels constatés: seulement pour un produit physique (pas un outil logiciel)
+            # Prix réels constatés: seulement pour un produit physique (pas un outil logiciel),
+            # jamais pour Google News (un titre d'article ne nomme pas un produit précis)
             context = (price_probe.prices_context(price_probe.lookup(post["title"]))
-                       if post["kind"] == "produit" else "")
+                       if post["kind"] == "produit" and post["source"] != GOOGLE_NEWS else "")
             analysis = client.qualify_trend(llm_text(post) + (f"\n\n{context}" if context else ""), post["kind"])
         if analysis is None:
             continue  # échec (fail closed): pas marqué vu, réessayé au prochain passage

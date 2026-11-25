@@ -312,8 +312,7 @@ def test_hn_list_or_item_errors_are_skipped(web, capsys):
 def test_rss_defaults():
     assert config.TRENDS_PRODUCT_HUNT_FEED == "https://www.producthunt.com/feed"
     assert config.TRENDS_GNEWS_URL == "https://news.google.com/rss/search"
-    assert config.TRENDS_GNEWS_QUERIES == ["viral product", "trending gadget", "tiktok made me buy it",
-                                           "sold out gadget"]
+    assert config.TRENDS_GNEWS_QUERIES == ['"sold out" gadget OR "viral on TikTok" product OR "everyone is buying"']
     assert config.TRENDS_RSS_MAX_PER_SOURCE == 3
 
 

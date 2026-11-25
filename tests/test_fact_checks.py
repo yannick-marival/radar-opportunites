@@ -13,7 +13,7 @@ import scrapers
 import trends
 from llm_client import LLMClient
 from test_ecommerce import ANALYSIS as PRODUCT, NOW, _one_video_run, _post, _product, apify, telegram  # noqa: F401
-from test_trends import ANALYSIS as TREND, _ph_entry, _ph_feed, _real_pass_setup, web  # noqa: F401
+from test_trends import ANALYSIS as TREND, _gnews_feed, _gnews_item, _ph_entry, _ph_feed, _real_pass_setup, web  # noqa: F401
 
 
 # --- 1. Pub déguisée ---------------------------------------------------------
@@ -217,6 +217,17 @@ def test_trends_look_up_prices_for_physical_products_only(monkeypatch, web, ddg)
     by_kind = {kind: text for text, kind in texts}
     assert "PRIX CONSTATÉS" in by_kind["produit"] and "PRIX CONSTATÉS" not in by_kind["saas"]
     assert [c["query"] for c in searches.calls] == ["Great pan price"]          # titre Reddit seulement
+
+
+def test_trends_never_look_up_prices_for_google_news(monkeypatch, web, ddg):
+    fake, texts, _ = _real_pass_setup(monkeypatch, web)
+    monkeypatch.setattr(config, "TRENDS_GNEWS_QUERIES", ["viral product"])
+    fake.gnews = {"viral product": _gnews_feed(_gnews_item("g1", "Viral heated lunch box sells out - GH"))}
+    searches = ddg({"yahoo": ROWS})
+    trends.run_trends()
+    gnews = [text for text, kind in texts if text.startswith("SOURCE: Google News")]
+    assert len(gnews) == 1 and "PRIX CONSTATÉS" not in gnews[0]
+    assert [c["query"] for c in searches.calls] == ["Great pan price"]          # Reddit oui, Google News non
 
 
 def test_dry_run_never_searches(ddg):

@@ -255,8 +255,10 @@ TRENDS_USER_AGENT = "radar-opportunites/1.0 (trends; personal research script)"
 # en plus de TRENDS_MAX_ANALYSES.
 TRENDS_PRODUCT_HUNT_FEED = "https://www.producthunt.com/feed"
 TRENDS_GNEWS_URL = "https://news.google.com/rss/search"
+# Une seule recherche par défaut, resserrée sur les signaux de rupture ou de viralité
+# (opérateur OR de Google News; les virgules séparent plusieurs recherches).
 TRENDS_GNEWS_QUERIES = _csv(os.getenv("TRENDS_GNEWS_QUERIES")
-                            or "viral product,trending gadget,tiktok made me buy it,sold out gadget")
+                            or '"sold out" gadget OR "viral on TikTok" product OR "everyone is buying"')
 TRENDS_RSS_MAX_PER_SOURCE = int(os.getenv("TRENDS_RSS_MAX_PER_SOURCE") or "3")
 TRENDS_RSS_MAX_BYTES = 2_000_000         # flux plus gros refusé
 
