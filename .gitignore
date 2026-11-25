@@ -1,6 +1,7 @@
 .env
 *.db
-!*.db.encrypted
+# Base chiffrée: uniquement sur la branche data (workflow), jamais sur main
+*.db.encrypted
 *.db-journal
 *.db-wal
 *.db-shm

@@ -1,0 +1,206 @@
+"""Lot 5: aiguillage du workflow (heure de Zurich), cohérence de radar.yml, sauvegarde chiffrée."""
+import os
+import re
+import sqlite3
+import sys
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import encrypt_db  # noqa: E402
+import schedule_gate  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WORKFLOW = open(os.path.join(ROOT, ".github", "workflows", "radar.yml"), encoding="utf-8").read()
+
+WINTER_TUE = datetime(2026, 1, 13, tzinfo=timezone.utc)   # mardi, Zurich en UTC+1
+SUMMER_TUE = datetime(2026, 7, 14, tzinfo=timezone.utc)   # mardi, Zurich en UTC+2
+LOCAL_HOUR = {"trends": 7, "ecommerce": 8, "weekly-report": 19}
+LOCAL_DAYS = {"trends": set(range(7)), "ecommerce": {1, 4}, "weekly-report": {6}}  # lundi = 0
+
+
+def at(day, hour, minute=0):
+    return day.replace(hour=hour, minute=minute)
+
+
+# --- Aiguillage --------------------------------------------------------------
+
+def test_winter_keeps_cet_entry_and_skips_cest_entry():
+    assert schedule_gate.resolve("schedule", "0 6 * * *", "", at(WINTER_TUE, 6))[0] == "trends"
+    assert schedule_gate.resolve("schedule", "0 5 * * *", "", at(WINTER_TUE, 5))[0] == ""
+
+
+def test_summer_keeps_cest_entry_and_skips_cet_entry():
+    assert schedule_gate.resolve("schedule", "0 5 * * *", "", at(SUMMER_TUE, 5))[0] == "trends"
+    assert schedule_gate.resolve("schedule", "0 6 * * *", "", at(SUMMER_TUE, 6))[0] == ""
+
+
+def test_delayed_cron_keeps_its_verdict():
+    """GitHub lance souvent les cron en retard: la décision ne dépend pas de l'heure."""
+    assert schedule_gate.resolve("schedule", "0 6 * * *", "", at(WINTER_TUE, 6, 55))[0] == "trends"
+    # l'entrée d'été lancée avec 90 min de retard en hiver tombe à 07:30 à Zurich: toujours ignorée
+    assert schedule_gate.resolve("schedule", "0 5 * * *", "", at(WINTER_TUE, 6, 30))[0] == ""
+
+
+def test_dst_switch_day():
+    """29 mars 2026: passage à l'heure d'été à 01:00 UTC, le cron d'été vaut dès le matin."""
+    switch = datetime(2026, 3, 29, tzinfo=timezone.utc)
+    assert schedule_gate.resolve("schedule", "0 5 * * *", "", at(switch, 5))[0] == "trends"
+    assert schedule_gate.resolve("schedule", "0 6 * * *", "", at(switch, 6))[0] == ""
+    back = datetime(2026, 10, 25, tzinfo=timezone.utc)  # retour à l'heure d'hiver
+    assert schedule_gate.resolve("schedule", "0 6 * * *", "", at(back, 6))[0] == "trends"
+    assert schedule_gate.resolve("schedule", "0 5 * * *", "", at(back, 5))[0] == ""
+
+
+def _next_matching(base, dow_field):
+    """Premier jour à partir de base dont le jour de semaine cron (dimanche = 0) convient."""
+    days = set(range(7)) if dow_field == "*" else {int(d) for d in dow_field.split(",")}
+    for i in range(7):
+        day = base + timedelta(days=i)
+        if (day.weekday() + 1) % 7 in days:
+            return day
+    raise AssertionError(dow_field)
+
+
+@pytest.mark.parametrize("cron", list(schedule_gate.SCHEDULES))
+def test_each_valid_entry_fires_at_the_lausanne_time(cron):
+    minute, hour, _, _, dow = cron.split()
+    mode, offset = schedule_gate.SCHEDULES[cron]
+    day = _next_matching(WINTER_TUE if offset == 1 else SUMMER_TUE, dow)
+    now = day.replace(hour=int(hour), minute=int(minute))
+    assert schedule_gate.resolve("schedule", cron, "", now)[0] == mode
+    local = now.astimezone(schedule_gate.ZURICH)
+    assert (local.hour, local.minute) == (LOCAL_HOUR[mode], 0)
+    assert local.weekday() in LOCAL_DAYS[mode]
+    expected_days = {(d + 1) % 7 for d in LOCAL_DAYS[mode]}
+    assert (set(range(7)) if dow == "*" else {int(d) for d in dow.split(",")}) == expected_days
+
+
+def test_each_mode_has_a_winter_and_a_summer_entry():
+    for mode in LOCAL_HOUR:
+        assert sorted(o for m, o in schedule_gate.SCHEDULES.values() if m == mode) == [1, 2]
+
+
+def test_manual_dispatch():
+    assert schedule_gate.resolve("workflow_dispatch", "", "ecommerce", WINTER_TUE)[0] == "ecommerce"
+    assert schedule_gate.resolve("workflow_dispatch", "", "radar", WINTER_TUE)[0] == "radar"
+    assert schedule_gate.resolve("workflow_dispatch", "", "rm -rf", WINTER_TUE)[0] is None
+
+
+def test_unknown_cron_or_event_is_an_error():
+    assert schedule_gate.resolve("schedule", "*/5 * * * *", "", WINTER_TUE)[0] is None
+    assert schedule_gate.resolve("push", "", "", WINTER_TUE)[0] is None
+
+
+def test_main_writes_github_output(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setenv("REQUESTED_MODE", "weekly-report")
+    assert schedule_gate.main() == 0
+    assert out.read_text(encoding="utf-8") == "mode=weekly-report\nargs=--weekly-report\n"
+    monkeypatch.setenv("REQUESTED_MODE", "inconnu")
+    assert schedule_gate.main() == 1
+
+
+def test_modes_map_to_radar_flags():
+    assert schedule_gate.MODES == {"trends": "--trends", "ecommerce": "--ecommerce",
+                                   "weekly-report": "--weekly-report", "radar": ""}
+
+
+# --- Cohérence et sûreté de radar.yml ----------------------------------------
+
+def test_workflow_crons_match_gate():
+    crons = re.findall(r"^\s*- cron: '([^']+)'", WORKFLOW, flags=re.M)
+    assert sorted(crons) == sorted(schedule_gate.SCHEDULES)
+
+
+def test_workflow_dispatch_options_match_modes():
+    options = re.search(r"options: \[([^\]]+)\]", WORKFLOW).group(1)
+    assert {o.strip() for o in options.split(",")} == set(schedule_gate.MODES)
+
+
+def test_every_action_is_pinned_to_a_commit():
+    uses = re.findall(r"uses:\s*(\S+)", WORKFLOW)
+    assert uses
+    for ref in uses:
+        assert re.fullmatch(r"actions/[\w-]+@[0-9a-f]{40}", ref), ref
+
+
+def test_database_never_published_in_clear_nor_committed_on_current_branch():
+    assert "leads.db\n" not in WORKFLOW.replace("path: leads.db", "")  # pas d'artefact de la base
+    assert not re.search(r"path:\s*leads\.db", WORKFLOW)
+    assert "github.ref" not in WORKFLOW
+    assert "--force" not in WORKFLOW and "push -f" not in WORKFLOW
+    assert "git push -q origin HEAD:refs/heads/data" in WORKFLOW
+    assert "git add leads.db.encrypted" in WORKFLOW
+
+
+def test_encrypted_database_ignored_on_main():
+    gitignore = open(os.path.join(ROOT, ".gitignore"), encoding="utf-8").read().splitlines()
+    assert "*.db.encrypted" in gitignore and "!*.db.encrypted" not in gitignore
+
+
+def test_run_is_refused_without_encryption_key():
+    restore = WORKFLOW.split("id: restore", 1)[1].split("- name:", 1)[0]
+    assert 'if [ -z "$DB_ENCRYPTION_KEY" ]; then' in restore
+    assert "exit 1" in restore.split('if [ -z "$DB_ENCRYPTION_KEY" ]; then', 1)[1].split("fi", 1)[0]
+
+
+def test_save_runs_after_failed_pass():
+    save = WORKFLOW.split("💾 Sauvegarde", 1)[1].split("- name:", 1)[0]
+    assert "if: ${{ !cancelled() && steps.restore.outcome == 'success' }}" in save
+
+
+def test_workflow_env_names_match_config():
+    import config  # noqa: F401  (le module lit APIFY_API_TOKEN)
+    config_src = open(os.path.join(ROOT, "config.py"), encoding="utf-8").read()
+    run_step = WORKFLOW.split("🎯 Exécution du radar", 1)[1].split("- name:", 1)[0]
+    names = re.findall(r"^\s+([A-Z_]+): \$\{\{ (?:secrets|vars)\.", run_step, flags=re.M)
+    assert "APIFY_API_TOKEN" in names
+    for name in names:
+        if name.endswith("_PROVIDERS") or name in ("GROQ_API_KEY", "DEEPSEEK_API_KEY", "MAX_COST_PER_RUN"):
+            continue  # lus par llm_client.py
+        assert f'"{name}"' in config_src, name
+
+
+def test_launch_kits_uploaded_as_artifact():
+    assert "path: launches/" in WORKFLOW
+    assert "if-no-files-found: ignore" in WORKFLOW
+
+
+# --- Sauvegarde chiffrée -----------------------------------------------------
+
+def test_encrypt_includes_wal_writes(tmp_path):
+    """Les écritures encore dans leads.db-wal doivent se retrouver dans la copie chiffrée."""
+    from cryptography.fernet import Fernet
+    db, enc, out = tmp_path / "leads.db", tmp_path / "leads.db.encrypted", tmp_path / "restored.db"
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("CREATE TABLE t (v TEXT)")
+    conn.execute("INSERT INTO t VALUES ('coût Apify')")
+    conn.commit()  # connexion gardée ouverte: rien n'est encore reporté dans leads.db
+    key = Fernet.generate_key().decode()
+    try:
+        encrypt_db.encrypt_database(str(db), key, str(enc))
+    finally:
+        conn.close()
+    encrypt_db.decrypt_database(str(enc), key, str(out))
+    restored = sqlite3.connect(out)
+    try:
+        assert restored.execute("SELECT v FROM t").fetchall() == [("coût Apify",)]
+    finally:
+        restored.close()
+
+
+def test_cli_key_from_argument_or_environment(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["encrypt_db.py", "encrypt", "clé-argument"])
+    assert encrypt_db.cli_key() == "clé-argument"
+    monkeypatch.setattr(sys, "argv", ["encrypt_db.py", "encrypt"])
+    monkeypatch.setenv("DB_ENCRYPTION_KEY", "clé-env")
+    assert encrypt_db.cli_key() == "clé-env"
+    monkeypatch.delenv("DB_ENCRYPTION_KEY")
+    with pytest.raises(SystemExit):
+        encrypt_db.cli_key()

@@ -173,9 +173,29 @@ python dashboard.py
 
 ## ☁️ GitHub Actions
 
-Le workflow `.github/workflows/radar.yml` est en **déclenchement manuel uniquement** (`workflow_dispatch`) tant que ses défauts connus ne sont pas corrigés (voir le commentaire en tête du fichier).
+Le workflow `.github/workflows/radar.yml` tourne seul, à l'heure de Lausanne (Europe/Zurich) :
 
-Secrets : `GROQ_API_KEY`, `GEMINI_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `DB_ENCRYPTION_KEY`, optionnellement `APIFY_TOKEN`. Variables : `FILTER_PROVIDERS`, `QUALIFIER_PROVIDERS`, `AUDITOR_PROVIDERS`, `MAX_COST_PER_RUN`.
+| Mode | Quand |
+|---|---|
+| `--trends` (gratuit) | tous les jours à 07:00 |
+| `--ecommerce` (Apify, plafonné) | mardi et vendredi à 08:00 |
+| `--weekly-report` | dimanche à 19:00 |
+
+On peut aussi le lancer à la main (onglet Actions, « Run workflow ») en choisissant le mode : `trends`, `ecommerce`, `weekly-report` ou `radar` (le radar historique, qui n'est plus planifié).
+
+GitHub n'accepte les horaires qu'en UTC. Chaque créneau est donc déclaré deux fois, une fois pour l'heure d'hiver et une fois pour l'heure d'été. `schedule_gate.py` garde celui qui correspond au jour et ignore l'autre, même si GitHub lance le cron en retard (ce qui arrive souvent, parfois de 30 minutes ou plus). La liste des cron du workflow doit rester identique à `schedule_gate.SCHEDULES` : un test le vérifie.
+
+**Base de données** : `leads.db` n'est jamais commitée sur `main` ni publiée en artefact. Elle est chiffrée (Fernet, clé `DB_ENCRYPTION_KEY`) et conservée sur une branche dédiée `data`, créée au premier passage. Chaque passage la restaure, puis la sauvegarde avec un push normal, jamais forcé. Elle est sauvegardée même si le passage échoue, pour que les dépenses Apify déjà engagées restent comptées par le coupe-circuit hebdomadaire. Sans `DB_ENCRYPTION_KEY`, le passage est refusé : sans base persistante, ni le coupe-circuit ni le suivi des posts déjà vus ne fonctionneraient.
+
+**Kits de lancement** : le dossier `launches/` des passages `--trends` et `--ecommerce` est publié en artefact `launches-<numéro>`, gardé 14 jours.
+
+Les actions GitHub sont épinglées sur un commit précis, pas sur une étiquette qu'on peut déplacer.
+
+Secrets : `GROQ_API_KEY`, `GEMINI_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `DB_ENCRYPTION_KEY` (obligatoire), `APIFY_TOKEN` (pour `--ecommerce`), `REDDIT_CLIENT_ID` et `REDDIT_CLIENT_SECRET` (facultatifs : sans eux, `--trends` se contente de Hacker News et Google Suggest), optionnellement `DEEPSEEK_API_KEY`, `USE_APIFY_X`, `MIN_SCORE`. Variables : `FILTER_PROVIDERS`, `QUALIFIER_PROVIDERS`, `AUDITOR_PROVIDERS`, `MAX_COST_PER_RUN`, `WEEKLY_MAX_BUDGET_USD`, `APIFY_ECOM_MAX_COST_USD`, `ECOMMERCE_SEARCH_QUERIES`, `ECOMMERCE_MIN_BUY_SIGNALS`, `LAUNCH_MIN_SCORE` (vides = valeurs par défaut de `config.py`).
+
+Pour créer la clé : `python encrypt_db.py generate`, puis la coller dans le secret `DB_ENCRYPTION_KEY`. Pour récupérer la base en local : `git fetch origin data && git show origin/data:leads.db.encrypted > leads.db.encrypted && DB_ENCRYPTION_KEY=... python encrypt_db.py decrypt` (attention, cela remplace le `leads.db` local).
+
+GitHub suspend les workflows planifiés d'un dépôt sans activité depuis 60 jours : il faut alors les réactiver dans l'onglet Actions.
 
 ## 🔧 Structure
 
@@ -194,6 +214,8 @@ radar-opportunites/
 ├── weekly_report.py       # Bilan hebdomadaire Telegram (--weekly-report)
 ├── trends.py              # Tendances gratuites (--trends): Reddit OAuth, Hacker News, Google Suggest
 ├── launchpad.py           # Kits de lancement (launches/, ignoré par git)
+├── schedule_gate.py       # Aiguillage du workflow GitHub Actions (heure de Zurich)
+├── encrypt_db.py          # Chiffrement de leads.db pour la branche data
 ├── affiliates.example.json # Modèle de règles d'affiliation
 ├── radar.py               # Orchestrateur
 ├── dashboard.py           # CRM Flask
