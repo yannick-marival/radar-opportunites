@@ -181,6 +181,8 @@ def test_missing_reddit_credentials_skip_reddit_without_any_call(web, monkeypatc
     ((200, {"error": "unsupported_grant_type"}), "réponse OAuth sans jeton"),
     ((200, None), "réponse OAuth sans jeton"),
     (ConnectionError("https://test-id:test-secret-xyz@www.reddit.com refused"), "à la demande du jeton OAuth"),
+    # secret hors d'une URL: seul le masquage de trends._redact le retire
+    (ConnectionError("auth test-id / test-secret-xyz refused"), "à la demande du jeton OAuth"),
 ])
 def test_refused_token_skips_reddit_and_never_shows_the_secret(web, capsys, token, message):
     fake = web(token=token)
