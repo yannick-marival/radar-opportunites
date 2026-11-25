@@ -18,6 +18,8 @@ _thread_local = threading.local()
 MONETIZATION_KEYS = ("opportunity_type", "unit_economics", "arbitrage_ch_fr", "monetization_action_plan",
                      "script_hook", "script_demo", "script_cta")
 MONETIZATION_COLUMNS = tuple(f"{key} TEXT NOT NULL DEFAULT ''" for key in MONETIZATION_KEYS)
+# Kit de lancement (lot 4): liste JSON des fichiers générés dans launches/
+LAUNCH_COLUMN = "launch_kit TEXT NOT NULL DEFAULT '[]'"
 
 
 def close_connection():
@@ -176,7 +178,7 @@ def init_database():
         for column in ("notified_at DATETIME", "category TEXT NOT NULL DEFAULT ''",
                        "likes INTEGER", "comment_count INTEGER", "comment_ratio REAL",
                        "emerging INTEGER NOT NULL DEFAULT 0",
-                       "feedback TEXT", "feedback_at DATETIME", *MONETIZATION_COLUMNS):
+                       "feedback TEXT", "feedback_at DATETIME", *MONETIZATION_COLUMNS, LAUNCH_COLUMN):
             try:
                 conn.execute(f"ALTER TABLE ecommerce_products ADD COLUMN {column}")
             except sqlite3.OperationalError:
@@ -210,7 +212,7 @@ def init_database():
             )
         """)
 
-        for column in MONETIZATION_COLUMNS:
+        for column in (*MONETIZATION_COLUMNS, LAUNCH_COLUMN):
             if column.startswith("opportunity_type"):
                 continue  # déjà dans le schéma de trends
             try:
@@ -587,6 +589,15 @@ def trends_to_notify(min_score: int) -> List[Dict[str, Any]]:
         trend["suggest_counts"] = json.loads(trend["suggest_counts"] or "{}")
         trends.append(trend)
     return trends
+
+
+def set_launch_kit(table: str, external_id: str, paths: List[str]):
+    """Fichiers du kit de lancement d'un produit (ecommerce_products) ou d'une tendance (trends)."""
+    if table not in ("ecommerce_products", "trends"):
+        raise ValueError(f"table inconnue: {table}")
+    with get_db() as conn:
+        conn.execute(f"UPDATE {table} SET launch_kit = ? WHERE external_id = ?", (json.dumps(paths), external_id))
+        conn.commit()
 
 
 def mark_trend_notified(trend_id: int):

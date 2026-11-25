@@ -42,6 +42,7 @@ import affiliate_matcher
 import config
 import database
 import ecommerce_telegram
+import launchpad
 import scrapers
 from llm_client import LLMClient, UnpricedModelError
 
@@ -334,6 +335,9 @@ def format_trend_message(trend: Dict[str, Any], affiliate: Optional[Dict[str, An
     kit = ecommerce_telegram.monetization_section(trend, with_type=False)
     if kit:
         lines += ["", kit]
+    files = launchpad.kit_section(launchpad.decode_paths(trend.get("launch_kit")))
+    if files:
+        lines += ["", files]
     if affiliate:
         lines += ["", ecommerce_telegram.affiliate_section(affiliate)]
     if str(trend.get("url") or "").startswith("http"):
@@ -392,14 +396,15 @@ def run_trends(dry_run: bool = False) -> Dict[str, int]:
     Google, ni LLM, ni Telegram) et base temporaire: leads.db n'est pas touché."""
     if not dry_run:
         return _run_trends(dry_run=False)
-    real_db_path = config.DB_PATH
+    real_db_path, real_launches = config.DB_PATH, config.LAUNCHES_DIR
     with tempfile.TemporaryDirectory(prefix="trends-dry-run-") as tmpdir:
         config.DB_PATH = os.path.join(tmpdir, "dry_run_leads.db")
+        config.LAUNCHES_DIR = os.path.join(tmpdir, "launches")  # kits de démo jetés à la fin
         try:
             return _run_trends(dry_run=True)
         finally:
             database.close_connection()
-            config.DB_PATH = real_db_path
+            config.DB_PATH, config.LAUNCHES_DIR = real_db_path, real_launches
 
 
 def _run_trends(dry_run: bool) -> Dict[str, int]:
@@ -427,6 +432,7 @@ def _trends_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, int]
     candidates = prefilter(posts)
     stats.update(collected=len(posts), candidates=len(candidates))
     probe = ArbitrageProbe(dry_run)
+    affiliates = affiliate_matcher.load_affiliates()
     last_call = None
     for post in candidates:
         if not dry_run and last_call is not None:
@@ -446,6 +452,9 @@ def _trends_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, int]
                  "suggest_counts": arbitrage["counts"]}
         if database.insert_trend(trend):
             stats["stored"] += 1
+            paths = launchpad.create_kit(trend, client, trend_affiliate(trend, affiliates), dry_run)
+            if paths:
+                database.set_launch_kit("trends", post["id"], paths)
         database.mark_seen(SEEN_PREFIX + post["id"], "trends_analysed", f"score {analysis['score']}/10")
     stats["notified"] = notify_trends(dry_run=dry_run)
     cost = 0.0 if dry_run else client.total_cost

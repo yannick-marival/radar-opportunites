@@ -135,6 +135,23 @@ Garde-fous du schéma : texte brut (pas de `**` ni de ` ``` `), **aucune URL dan
 
 La fiche Telegram affiche ces champs (texte échappé, script en `<code>` pour le copier d'un toucher) avant la source. La fiche tendance ajoute le **lien affilié prêt à partager** trouvé par `affiliate_matcher` (nom, type et mots-clés de la tendance ; sinon la vitrine `default_showcase`). Les lignes analysées avant ce lot ont ces colonnes vides : la fiche les omet.
 
+### Usine de lancement : kits prêts à déployer dans launches/
+
+Pour chaque opportunité nouvellement stockée et notée ≥ `LAUNCH_MIN_SCORE` (défaut **7**), en `--ecommerce` comme en `--trends`, `launchpad.py` demande au QUALIFIER les **textes** d'un kit (un appel de plus, espacé de `ECOMMERCE_LLM_MIN_INTERVAL_SECS`, compté dans le coût LLM et le plafond `MAX_COST_PER_RUN`), puis écrit les fichiers dans `launches/` (`LAUNCHES_DIR`, **ignoré par git**) :
+
+| `opportunity_type` | Fichiers |
+|---|---|
+| `Affiliation Rapide` | `<date>_<slug>_affiliation.md` : 3 scripts TikTok / Reels de 15 s, 1 post X / Threads, description, hashtags FR et EN, votre lien affilié (`affiliate_matcher`) et un lien de recherche Amazon à ajouter à votre vitrine Beacons |
+| `E-commerce Physique` | `<date>_<slug>_shop.html` : page de vente mono-produit responsive (promesse, problème, bénéfices, démonstration, FAQ, bouton d'achat) ; `<date>_<slug>_ads.md` : 3 publicités Meta / TikTok Ads (angles Douleur, Statut, Urgence) |
+| `Micro-SaaS / Outil IA` | `<date>_<slug>_mvp_prompt.md` : cahier des charges à coller dans Claude Code (`claude "$(cat launches/…_mvp_prompt.md)"`) ; `<date>_<slug>_waitlist.html` : page de liste d'attente |
+
+- **Le LLM n'écrit que du texte**, validé strictement ; les pages HTML et les fichiers Markdown sont construits par Python à partir de modèles fixes, **tout le texte échappé**. Les liens viennent de `affiliate_matcher`, jamais du LLM : une URL dans un texte fait refuser le kit.
+- **Pas de preuve sociale inventée ni de fausse urgence** (publicité trompeuse, LCD) : avis, témoignages, étoiles, « clients satisfaits », « best-seller », « stock limité », « dernières pièces », compte à rebours… font refuser le kit (liste `FORBIDDEN_CLAIMS`, heuristique). La page de vente garde un encadré « Avis clients » **vide**, à remplir uniquement avec de vrais avis. L'angle « Urgence » parle du problème quotidien, jamais d'un stock.
+- **Affiliation** : chaque appel à l'action et le post X doivent signaler le lien affilié (`#pub`, « lien affilié »…). Le bouton d'achat pointe vers votre lien affilié (`rel="sponsored"`) avec une mention de commission ; sans lien sûr (`http(s)`), un `#` et une consigne pour le remplacer.
+- **Liste d'attente** : le formulaire a `action="#"` et **n'envoie rien** tant que vous n'y mettez pas l'adresse de votre service de formulaire (Tally, Formspree…). Une mention de confidentialité (nLPD) est incluse, avec le responsable du traitement **à compléter**.
+- Un fichier existant n'est **jamais écrasé** (`-2`, `-3`… ajoutés au nom). Échec de génération ou d'écriture : avertissement, pas de kit, la fiche Telegram part quand même.
+- La fiche Telegram liste les fichiers générés (colonne `launch_kit`) avec la commande pour démarrer. En `--dry-run`, des kits de démonstration sont écrits dans un dossier temporaire supprimé à la fin.
+
 ### Budget hebdomadaire et bilan du dimanche
 
 ```bash
@@ -176,6 +193,7 @@ radar-opportunites/
 ├── budget.py              # Coût des passages (run_costs) et coupe-circuit hebdomadaire Apify
 ├── weekly_report.py       # Bilan hebdomadaire Telegram (--weekly-report)
 ├── trends.py              # Tendances gratuites (--trends): Reddit OAuth, Hacker News, Google Suggest
+├── launchpad.py           # Kits de lancement (launches/, ignoré par git)
 ├── affiliates.example.json # Modèle de règles d'affiliation
 ├── radar.py               # Orchestrateur
 ├── dashboard.py           # CRM Flask

@@ -13,3 +13,6 @@ venv/
 
 # Liens d'affiliation personnels (modèle commité: affiliates.example.json)
 affiliates.json
+
+# Kits de lancement générés (launchpad.py)
+launches/

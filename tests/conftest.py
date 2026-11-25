@@ -64,6 +64,10 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "APIFY_TOKEN", "")
     monkeypatch.setattr(config, "REDDIT_CLIENT_ID", "")      # jamais d'identifiants Reddit réels
     monkeypatch.setattr(config, "REDDIT_CLIENT_SECRET", "")
+    # Kits de lancement: jamais dans le vrai dossier launches/, et désactivés sauf dans
+    # les tests qui les réactivent (sinon chaque produit noté 9 appellerait le LLM)
+    monkeypatch.setattr(config, "LAUNCHES_DIR", str(tmp_path / "launches"))
+    monkeypatch.setattr(config, "LAUNCH_MIN_SCORE", 11)
     # Jamais les vrais liens d'affiliation personnels: affiliates.json absent, modèle commité
     monkeypatch.setattr(config, "AFFILIATES_PATH", str(tmp_path / "affiliates.json"))
     monkeypatch.setattr(config, "AFFILIATES_EXAMPLE_PATH", os.path.join(ROOT, "affiliates.example.json"))

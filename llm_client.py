@@ -1073,6 +1073,36 @@ Y a-t-il une opportunité à saisir ? Réponds avec le JSON imposé."""
         print("  ❌ Qualifier tendances: échec sur tous les providers")
         return None
 
+    def generate_json(self, system_prompt: str, user_prompt: str, parse, label: str) -> Optional[Dict[str, Any]]:
+        """Génération JSON sur les fournisseurs QUALIFIER (kit de lancement): parse(content)
+        valide la réponse (None si invalide); un seul nouvel essai par fournisseur, puis
+        fournisseur suivant, plafond de coût vérifié avant chaque appel. None = échec."""
+        providers = self.providers.get("qualifier", [])
+        if not providers:
+            print("  ⚠️ Aucun provider QUALIFIER configuré")
+            return None
+        self.calls_count["qualifier"] += 1
+        for provider in providers:
+            for attempt in (1, 2):
+                if self.total_cost >= self.max_cost_per_run:
+                    print(f"  ⚠️ Plafond de coût atteint ({self.max_cost_per_run}$), {label} interrompu")
+                    return None
+                if provider.name == "gemini":
+                    response = self._call_gemini(provider, system_prompt, user_prompt)
+                else:
+                    response = self._call_openai_compatible(
+                        provider, [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+                        response_format={"type": "json_object"})
+                if not response:
+                    break
+                result = parse(strip_reasoning(response.content))
+                if result is not None:
+                    return result
+                if attempt == 1:
+                    print(f"  ⚠️ {label} ({provider.name}): réponse invalide, nouvel essai unique...")
+        print(f"  ❌ {label}: échec sur tous les providers")
+        return None
+
     def audit(self, post_text: str, platform: str, niche: str, qualifier_score: int) -> Optional[Dict[str, Any]]:
         """
         AUDITOR: Second avis d'une famille différente.

@@ -36,10 +36,12 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
+import affiliate_matcher
 import budget
 import config
 import database
 import ecommerce_telegram
+import launchpad
 import scrapers
 from llm_client import LLMClient, UnpricedModelError
 
@@ -388,14 +390,15 @@ def run_ecommerce(dry_run: bool = False) -> Dict[str, int]:
     (ni Apify, ni LLM, ni Telegram) et base temporaire: leads.db n'est pas touché."""
     if not dry_run:
         return _run_ecommerce(dry_run=False)
-    real_db_path = config.DB_PATH
+    real_db_path, real_launches = config.DB_PATH, config.LAUNCHES_DIR
     with tempfile.TemporaryDirectory(prefix="ecommerce-dry-run-") as tmpdir:
         config.DB_PATH = os.path.join(tmpdir, "dry_run_leads.db")
+        config.LAUNCHES_DIR = os.path.join(tmpdir, "launches")  # kits de démo jetés à la fin
         try:
             return _run_ecommerce(dry_run=True)
         finally:
             database.close_connection()
-            config.DB_PATH = real_db_path
+            config.DB_PATH, config.LAUNCHES_DIR = real_db_path, real_launches
 
 
 def _run_ecommerce(dry_run: bool) -> Dict[str, int]:
@@ -432,6 +435,7 @@ def _ecommerce_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, i
     candidates = prefilter(posts)
     stats.update(collected=len(posts), candidates=len(candidates))
 
+    affiliates = affiliate_matcher.load_affiliates()
     last_call = None
     for post in candidates:
         if not dry_run and last_call is not None:
@@ -451,6 +455,10 @@ def _ecommerce_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, i
                    "comment_ratio": post["comment_ratio"], "emerging": post["emerging"]}
         if database.insert_product(product):
             stats["stored"] += 1
+            affiliate = affiliate_matcher.match_affiliate(product, affiliates) if affiliates else None
+            paths = launchpad.create_kit(product, client, affiliate, dry_run)
+            if paths:
+                database.set_launch_kit("ecommerce_products", post["id"], paths)
         database.mark_seen(post["id"], "ecommerce_analysed", f"score {analysis['score']}/10")
 
     stats["notified"] = ecommerce_telegram.notify_products(dry_run=dry_run)

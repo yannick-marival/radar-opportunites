@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional
 import affiliate_matcher
 import config
 import database
+import launchpad
 
 TELEGRAM_BASE = "https://api.telegram.org/bot{token}/{method}"
 TELEGRAM_API = TELEGRAM_BASE.replace("{method}", "sendMessage")
@@ -144,6 +145,8 @@ def format_product_message(product: Dict[str, Any], affiliate: Optional[Dict[str
         f"<b>Accroche vidéo :</b> {e('video_hook')}\n"
         f"<b>Risques :</b> {e('risks')}\n"
         + (f"\n{monetization_section(product)}\n" if monetization_section(product) else "")
+        + (f"\n{launchpad.kit_section(launchpad.decode_paths(product.get('launch_kit')))}\n"
+           if launchpad.decode_paths(product.get("launch_kit")) else "")
         + f"\n🎬 <b>Vidéo source :</b> {video}\n"
         + (f"\n{affiliate_section(affiliate)}\n\n" if affiliate else "")
         + f"🔎 <b>Sourcing (ajouter le produit à votre vitrine) :</b>\n"

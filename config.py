@@ -247,3 +247,8 @@ TRENDS_ALERT_SCORE = int(os.getenv("TRENDS_ALERT_SCORE") or "7")     # fiche Tel
 TRENDS_SUGGEST_MARKETS = [("us", "en"), ("ch", "fr"), ("fr", "fr")]
 TRENDS_REQUEST_PAUSE_SECS = 1            # entre deux requêtes Reddit ou Google
 TRENDS_USER_AGENT = "radar-opportunites/1.0 (trends; personal research script)"
+
+# Usine de lancement (launchpad.py): kit prêt à déployer si score >= LAUNCH_MIN_SCORE, dans
+# LAUNCHES_DIR (relatif au dossier du projet, ignoré par git)
+LAUNCHES_DIR = os.getenv("LAUNCHES_DIR") or "launches"
+LAUNCH_MIN_SCORE = int(os.getenv("LAUNCH_MIN_SCORE") or "7")
