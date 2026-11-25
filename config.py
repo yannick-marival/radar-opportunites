@@ -247,6 +247,16 @@ TRENDS_ALERT_SCORE = int(os.getenv("TRENDS_ALERT_SCORE") or "7")     # fiche Tel
 TRENDS_SUGGEST_MARKETS = [("us", "en"), ("ch", "fr"), ("fr", "fr")]
 TRENDS_REQUEST_PAUSE_SECS = 1            # entre deux requêtes Reddit ou Google
 TRENDS_USER_AGENT = "radar-opportunites/1.0 (trends; personal research script)"
+# Flux RSS sans clé: Product Hunt (nouveaux produits et outils) et Google News US
+# (tendances produits grand public). Sans votes ni commentaires: ils échappent au seuil
+# d'engagement, mais au plus TRENDS_RSS_MAX_PER_SOURCE analyses par flux et par passage,
+# en plus de TRENDS_MAX_ANALYSES.
+TRENDS_PRODUCT_HUNT_FEED = "https://www.producthunt.com/feed"
+TRENDS_GNEWS_URL = "https://news.google.com/rss/search"
+TRENDS_GNEWS_QUERIES = _csv(os.getenv("TRENDS_GNEWS_QUERIES")
+                            or "viral product,trending gadget,tiktok made me buy it,sold out gadget")
+TRENDS_RSS_MAX_PER_SOURCE = int(os.getenv("TRENDS_RSS_MAX_PER_SOURCE") or "3")
+TRENDS_RSS_MAX_BYTES = 2_000_000         # flux plus gros refusé
 
 # Usine de lancement (launchpad.py): kit prêt à déployer si score >= LAUNCH_MIN_SCORE, dans
 # LAUNCHES_DIR (relatif au dossier du projet, ignoré par git)

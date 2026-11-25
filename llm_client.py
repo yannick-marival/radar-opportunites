@@ -1042,8 +1042,8 @@ Ce produit vaut-il la peine d'être promu ? Réponds avec le JSON imposé."""
             print("  ⚠️ Aucun provider QUALIFIER configuré")
             return None
         self.calls_count["qualifier"] += 1
-        family = ("subreddit de produits physiques" if kind == "produit"
-                  else "communauté de frustrations, d'idées et d'outils logiciels")
+        family = ("source de produits physiques grand public" if kind == "produit"
+                  else "source de frustrations, d'idées et d'outils logiciels")
         user_prompt = f"""DISCUSSION À ÉVALUER ({family}, sans pseudos):
 {post_text}
 

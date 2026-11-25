@@ -107,17 +107,20 @@ Pipeline séparé du radar freelance (`ecommerce.py`, `ecommerce_telegram.py`, t
 
 NLPD : ni pseudo d'auteur ni pseudo de commentateur n'est envoyé au LLM ni stocké ; le texte des commentaires est envoyé au LLM mais jamais stocké ; le lien de la vidéo (qui contient le pseudo de l'auteur) est stocké et envoyé sur Telegram. Purge après 90 jours.
 
-### Pipeline gratuit de tendances : Reddit, Hacker News, indice CH/FR
+### Pipeline gratuit de tendances : Reddit, Hacker News, Product Hunt, Google News, indice CH/FR
 
 ```bash
-python radar.py --trends            # vrai passage (Reddit OAuth, Hacker News, Google Suggest, LLM, Telegram)
+python radar.py --trends            # vrai passage (Reddit OAuth, Hacker News, Product Hunt, Google News, Google Suggest, LLM, Telegram)
 python radar.py --trends --dry-run  # démo complète, aucun appel, base temporaire
 ```
 
 1. **Collecte gratuite, sans Apify** (`trends.py`) :
    - **Reddit, API officielle OAuth** : listes `hot` et `new` de `TRENDS_PRODUCT_SUBS` (produits physiques, défaut `BuyItForLife`, `ShutUpAndTakeMyMoney`, `GoodValue`, `amazonfinds`) et de `TRENDS_SAAS_SUBS` (frustrations et idées d'outils, défaut `SomebodyMakeThis`, `microsaas`, `SaaS`, `Entrepreneur`), 25 posts par liste, 1 s entre deux requêtes, User-Agent dédié. Il faut une appli Reddit de type **« script »** (reddit.com/prefs/apps) et ses identifiants dans `.env` : `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET` (jeton « application only », lecture seule). Le JSON public sans compte est refusé (HTTP 403, constaté le 2026-11-25). **Repli** : identifiants absents, jeton refusé (par ex. panne « max clients have been reached ») ou première erreur sur une liste → avertissement, Reddit ignoré pour ce passage, Hacker News et l'indice Google Suggest continuent. Le secret n'apparaît jamais dans le log. Les conditions de Reddit réservent l'accès gratuit à un usage non commercial : à vous d'en juger.
    - **Hacker News, API officielle Firebase** (`hacker-news.firebaseio.com/v0`) : `showstories` (nouveaux outils) et `askstories` (demandes), 30 premiers items de chaque liste.
-2. **Pré-filtre Python, avant tout appel IA** : moins de **72 h**, jamais vu par `--trends` (clés `trends:` dans `seen_posts`, indépendantes du radar principal) ; Reddit : score **≥ 40** ou **≥ 12 commentaires** ; Hacker News : score **≥ 30**. Les plus engageants d'abord (points + 3 × commentaires), au plus `TRENDS_MAX_ANALYSES` (défaut 10) analyses par passage, espacées comme `--ecommerce` (`ECOMMERCE_LLM_MIN_INTERVAL_SECS`).
+   - **Product Hunt, flux Atom public** (`www.producthunt.com/feed`, sans clé) : nouveaux produits et outils lancés, environ 50 par flux. Famille « saas ». Nom du produit et accroche seulement, l'auteur n'est jamais lu.
+   - **Google News US, flux RSS de recherche** (`news.google.com/rss/search`, `hl=en-US`, `gl=US`) : une recherche par entrée de `TRENDS_GNEWS_QUERIES` (défaut `viral product`, `trending gadget`, `tiktok made me buy it`, `sold out gadget`), limitée aux 3 derniers jours (`when:3d`), 1 s entre deux recherches. Famille « produit ». Titre de l'article et nom du média seulement. Chaque article retenu passe ensuite par l'indice Google Suggest CH/FR. **Attention** : Google réserve ce flux à un usage personnel et non commercial dans un lecteur de flux ; à vous d'en juger.
+   - **Repli des flux RSS** : une erreur HTTP, réseau ou un XML invalide donne un avertissement, le flux est ignoré pour ce passage et le reste continue. Pour Google News, la première erreur abandonne les recherches suivantes. Un flux de plus de 2 Mo ou avec DTD est refusé.
+2. **Pré-filtre Python, avant tout appel IA** : moins de **72 h**, jamais vu par `--trends` (clés `trends:` dans `seen_posts`, indépendantes du radar principal) ; Reddit : score **≥ 40** ou **≥ 12 commentaires** ; Hacker News : score **≥ 30**. Les plus engageants d'abord (points + 3 × commentaires), au plus `TRENDS_MAX_ANALYSES` (défaut 10) analyses par passage. Les flux RSS n'ont ni votes ni commentaires : ils échappent au seuil d'engagement, et les `TRENDS_RSS_MAX_PER_SOURCE` (défaut 3) articles les plus récents de chaque flux sont analysés **en plus**, soit 16 analyses au plus par passage. Analyses espacées comme `--ecommerce` (`ECOMMERCE_LLM_MIN_INTERVAL_SECS`).
 3. **Qualification courte** (`LLMClient.qualify_trend`, QUALIFIER) en JSON strict, texte brut : `score`, `opportunity_type` (`E-commerce Physique`, `Affiliation Rapide` ou `Micro-SaaS / Outil IA`), `name`, `keyword` (anglais), `keyword_fr` (français), `demand_signal`, `risks`. et la **fiche de monétisation** ci-dessous. Réponse invalide : un seul nouvel essai, puis fournisseur suivant ; échec : post non marqué vu.
 4. **Indice d'arbitrage US vs CH/FR** : nombre de suggestions Google (endpoint public `suggestqueries`, **non documenté**, 10 au plus) du mot-clé anglais aux États-Unis (`gl=us`, `hl=en`) et du mot-clé **français** en Suisse (`gl=ch`) et en France (`gl=fr`). Un mot anglais donne les mêmes suggestions partout (vérifié le 2026-11-25), d'où le mot-clé français. Classement : aucune suggestion US → « Pas de demande US mesurable » ; aucune en CH/FR → « Vierge en CH/FR (indice) » ; moins de la moitié des US → « Émergent en CH/FR (indice) » ; sinon « Déjà recherché en CH/FR ». **Ce n'est pas un volume de recherche**, seulement un indice grossier ; au premier refus, « Indice indisponible » pour le reste du passage.
 5. **Stockage** (table `trends`, sans pseudo, purge après 90 jours) puis **fiche Telegram** si score ≥ `TRENDS_ALERT_SCORE` (défaut 7), une seule fois. Le passage est enregistré dans `run_costs` (mode `trends`, coût LLM seulement) et ses tendances comptent dans `--weekly-report`.
@@ -212,7 +215,7 @@ radar-opportunites/
 ├── affiliate_matcher.py   # Liens d'affiliation (affiliates.json, ignoré par git)
 ├── budget.py              # Coût des passages (run_costs) et coupe-circuit hebdomadaire Apify
 ├── weekly_report.py       # Bilan hebdomadaire Telegram (--weekly-report)
-├── trends.py              # Tendances gratuites (--trends): Reddit OAuth, Hacker News, Google Suggest
+├── trends.py              # Tendances gratuites (--trends): Reddit OAuth, Hacker News, Product Hunt, Google News, Google Suggest
 ├── launchpad.py           # Kits de lancement (launches/, ignoré par git)
 ├── schedule_gate.py       # Aiguillage du workflow GitHub Actions (heure de Zurich)
 ├── encrypt_db.py          # Chiffrement de leads.db pour la branche data

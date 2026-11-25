@@ -11,9 +11,19 @@ Pipeline gratuit --trends (radar.py --trends): tendances produits et idées de M
      Suggest continuent.
    - Hacker News, API officielle Firebase (hacker-news.firebaseio.com/v0): listes
      showstories (nouveaux outils) et askstories (demandes), puis un appel par item.
+   - Product Hunt, flux Atom public (www.producthunt.com/feed): nouveaux produits et
+     outils lancés. Le nom de l'auteur du flux n'est jamais lu.
+   - Google News US, flux RSS de recherche (news.google.com/rss/search, hl=en-US,
+     gl=US, une requête par config.TRENDS_GNEWS_QUERIES, limitée aux derniers jours):
+     tendances produits grand public, croisées ensuite avec l'indice Google Suggest CH/FR.
+     Le flux est réservé par Google à un usage personnel et non commercial.
+   Un flux RSS en erreur (HTTP, réseau, XML invalide): avertissement, flux ignoré, le
+   reste du passage continue. XML avec DTD ou de plus de TRENDS_RSS_MAX_BYTES refusé.
 2. Pré-filtre Python, AVANT tout appel IA: moins de 72 h, jamais vu par --trends,
    Reddit: score >= 40 ou >= 12 commentaires; Hacker News: score >= 30. Les plus
-   engageants d'abord, au plus config.TRENDS_MAX_ANALYSES analyses par passage.
+   engageants d'abord, au plus config.TRENDS_MAX_ANALYSES analyses par passage. Les flux
+   RSS n'ont ni votes ni commentaires: les TRENDS_RSS_MAX_PER_SOURCE plus récents de
+   chaque flux sont analysés en plus.
 3. Qualification IA courte (LLMClient.qualify_trend): score, type d'opportunité, nom,
    mot-clé anglais, signal de demande, risques. JSON strict, texte brut.
 4. Indice d'arbitrage géographique: nombre de suggestions Google (suggestqueries, endpoint
@@ -27,11 +37,16 @@ Pipeline gratuit --trends (radar.py --trends): tendances produits et idées de M
 NLPD: aucun pseudo d'auteur n'est lu, stocké ni envoyé au LLM; seuls le titre, le
 texte du post et son lien sont utilisés. Purge après 90 jours.
 """
+import hashlib
 import html
 import json
+import math
 import os
+import re
 import tempfile
 import time
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -50,6 +65,11 @@ REDDIT_TOKEN_URL = "https://www.reddit.com/api/v1/access_token"
 REDDIT_LISTING_URL = "https://oauth.reddit.com/r/{sub}/{listing}"
 HN_API = "https://hacker-news.firebaseio.com/v0"
 SUGGEST_URL = "https://suggestqueries.google.com/complete/search"
+PRODUCT_HUNT = "Product Hunt"
+GOOGLE_NEWS = "Google News"
+RSS_SOURCES = (PRODUCT_HUNT, GOOGLE_NEWS)  # sans votes ni commentaires
+ATOM = "{http://www.w3.org/2005/Atom}"
+PH_FOOTER = ("Discussion", "|", "Link", "Discussion | Link")
 MAX_LLM_CHARS = 2500
 SEEN_PREFIX = "trends:"  # clé seen_posts propre à --trends (le radar principal garde les siennes)
 
@@ -205,6 +225,106 @@ def collect_hn() -> List[Dict[str, Any]]:
     return posts
 
 
+# --- Flux RSS (Product Hunt, Google News US) ----------------------------------------
+
+def parse_feed(content: bytes) -> ET.Element:
+    """XML d'un flux. Refuse un flux trop gros ou avec DTD (pas d'expansion d'entités)."""
+    if len(content) > config.TRENDS_RSS_MAX_BYTES:
+        raise ValueError(f"flux de {len(content)} octets, plus de {config.TRENDS_RSS_MAX_BYTES}")
+    if b"<!DOCTYPE" in content or b"<!ENTITY" in content:
+        raise ValueError("flux avec DTD refusé")
+    return ET.fromstring(content)
+
+
+def _fetch_feed(label: str, url: str, params: Optional[Dict[str, Any]] = None) -> Optional[ET.Element]:
+    """Flux parsé, ou None avec un avertissement (HTTP, réseau, XML invalide)."""
+    try:
+        response = _get(url, params)
+        if response.status_code != 200:
+            print(f"  ⚠️ {label}: HTTP {response.status_code}, flux ignoré pour ce passage")
+            return None
+        return parse_feed(response.content)
+    except Exception as e:
+        print(f"  ⚠️ {label}: erreur {scrapers._error_text(e)}, flux ignoré pour ce passage")
+        return None
+
+
+def _text(node: Optional[ET.Element]) -> str:
+    return (node.text or "").strip() if node is not None else ""
+
+
+def normalize_product_hunt_entry(entry: ET.Element) -> Optional[Dict[str, Any]]:
+    """Entrée Atom Product Hunt -> tendance. L'auteur (<author>) n'est jamais lu."""
+    match = re.search(r"Post/(\d+)$", _text(entry.find(f"{ATOM}id")))
+    title = _text(entry.find(f"{ATOM}title"))
+    link = next((l.get("href") for l in entry.findall(f"{ATOM}link") if l.get("rel", "alternate") == "alternate"), "")
+    try:
+        created = datetime.fromisoformat(_text(entry.find(f"{ATOM}published")))
+    except ValueError:
+        return None
+    if not match or not title or created.tzinfo is None:
+        return None
+    lines = scrapers.html_to_text(_text(entry.find(f"{ATOM}content"))).splitlines()
+    tagline = "\n".join(line for line in lines if line.strip() not in PH_FOOTER)  # liens du flux retirés
+    return {
+        "id": f"ph:{match.group(1)}", "source": PRODUCT_HUNT, "community": "Lancements", "kind": "saas",
+        "url": link if str(link).startswith("https://") else "", "title": title,
+        "text": scrapers.truncate_text(tagline, MAX_LLM_CHARS), "points": 0, "comments": 0,
+        "created": created.astimezone(timezone.utc),
+    }
+
+
+def collect_product_hunt() -> List[Dict[str, Any]]:
+    root = _fetch_feed("Product Hunt (RSS)", config.TRENDS_PRODUCT_HUNT_FEED)
+    if root is None:
+        return []
+    posts = [p for p in (normalize_product_hunt_entry(e) for e in root.findall(f"{ATOM}entry")) if p]
+    print(f"  🐱 Product Hunt (RSS): {len(posts)} lancement(s)")
+    return posts
+
+
+def normalize_gnews_item(item: ET.Element, query: str) -> Optional[Dict[str, Any]]:
+    """Article Google News -> tendance. Titre « Titre - Média »: le média est gardé à part."""
+    guid, raw_title, link = _text(item.find("guid")), _text(item.find("title")), _text(item.find("link"))
+    try:
+        created = parsedate_to_datetime(_text(item.find("pubDate")))
+    except (TypeError, ValueError):
+        return None
+    if not guid or not raw_title or created is None or created.tzinfo is None:
+        return None
+    title, _, outlet = raw_title.rpartition(" - ")
+    title, outlet = (title, outlet) if title else (raw_title, "")
+    return {
+        "id": "gnews:" + hashlib.sha256(guid.encode("utf-8")).hexdigest()[:16], "source": GOOGLE_NEWS,
+        "community": "US", "kind": "produit", "url": link if link.startswith("https://") else "",
+        "title": title, "text": f"Média: {outlet or '?'}\nRecherche Google News: {query}",
+        "points": 0, "comments": 0, "created": created.astimezone(timezone.utc),
+    }
+
+
+def collect_google_news() -> List[Dict[str, Any]]:
+    """Une recherche Google News US par requête, limitée aux derniers jours. Première
+    erreur: les requêtes suivantes sont abandonnées pour ce passage (articles lus gardés)."""
+    days = max(1, math.ceil(config.TRENDS_MAX_AGE_HOURS / 24))
+    posts: List[Dict[str, Any]] = []
+    for index, query in enumerate(config.TRENDS_GNEWS_QUERIES):
+        if index:
+            _pause()
+        root = _fetch_feed(f"Google News US (RSS, « {query} »)", config.TRENDS_GNEWS_URL,
+                           {"q": f"{query} when:{days}d", "hl": "en-US", "gl": "US", "ceid": "US:en"})
+        if root is None:
+            print("  ⚠️ Google News US: requêtes suivantes abandonnées pour ce passage")
+            break
+        posts += [p for p in (normalize_gnews_item(i, query) for i in root.iter("item")) if p]
+    print(f"  📰 Google News US (RSS): {len(posts)} article(s)")
+    return posts
+
+
+def collect_all() -> List[Dict[str, Any]]:
+    """Toutes les sources: chacune gère ses erreurs, aucune n'arrête les autres."""
+    return collect_reddit() + collect_hn() + collect_product_hunt() + collect_google_news()
+
+
 # --- Pré-filtre --------------------------------------------------------------------
 
 def engaging(post: Dict[str, Any]) -> bool:
@@ -219,6 +339,7 @@ def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> Li
     now = now or datetime.now(timezone.utc)
     oldest = now - timedelta(hours=config.TRENDS_MAX_AGE_HOURS)
     kept, counts, ids = [], {"vu": 0, "ancien": 0, "faible": 0}, set()
+    rss: Dict[str, List[Dict[str, Any]]] = {source: [] for source in RSS_SOURCES}
     for post in posts:
         if post["id"] in ids or database.is_seen(SEEN_PREFIX + post["id"]) or database.trend_exists(post["id"]):
             counts["vu"] += 1
@@ -227,24 +348,39 @@ def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> Li
         if post["created"] < oldest:
             counts["ancien"] += 1
             continue
+        if post["source"] in rss:
+            rss[post["source"]].append(post)  # sans votes: pas de seuil d'engagement
+            continue
         if not engaging(post):
             counts["faible"] += 1
             continue
         kept.append(post)
     kept.sort(key=lambda p: (p["points"] + 3 * p["comments"]), reverse=True)
     selected = kept[:config.TRENDS_MAX_ANALYSES]
-    print(f"  🧹 Pré-filtre: {len(kept)} retenu(s) sur {len(posts)} — déjà vus: {counts['vu']}, "
+    for source, items in rss.items():
+        items.sort(key=lambda p: p["created"], reverse=True)  # les plus récents d'abord
+        selected += items[:config.TRENDS_RSS_MAX_PER_SOURCE]
+    rss_kept = sum(len(items) for items in rss.values())
+    kept_total = len(kept) + rss_kept
+    print(f"  🧹 Pré-filtre: {kept_total} retenu(s) sur {len(posts)} — déjà vus: {counts['vu']}, "
           f"plus de {config.TRENDS_MAX_AGE_HOURS} h: {counts['ancien']}, "
           f"engagement faible: {counts['faible']} (Reddit: score < {config.TRENDS_REDDIT_MIN_SCORE} et "
           f"< {config.TRENDS_REDDIT_MIN_COMMENTS} commentaires; HN: score < {config.TRENDS_HN_MIN_SCORE}); "
-          f"{len(selected)} analysé(s) au plus (TRENDS_MAX_ANALYSES)")
+          f"{len(selected)} analysé(s) au plus (TRENDS_MAX_ANALYSES, plus "
+          f"{config.TRENDS_RSS_MAX_PER_SOURCE} par flux RSS sur {rss_kept} article(s) RSS récent(s))")
     return selected
+
+
+def engagement_text(post: Dict[str, Any]) -> str:
+    if post["source"] in RSS_SOURCES:
+        return "flux RSS, sans votes"
+    return f"{post['points']} points, {post['comments']} commentaires"
 
 
 def llm_text(post: Dict[str, Any]) -> str:
     body = post["text"] or "(pas de texte)"
     return scrapers.truncate_text(
-        f"SOURCE: {post['source']} {post['community']} ({post['points']} points, {post['comments']} commentaires)\n"
+        f"SOURCE: {post['source']} {post['community']} ({engagement_text(post)})\n"
         f"TITRE: {post['title'] or '(sans titre)'}\n\nTEXTE:\n{body}", MAX_LLM_CHARS)
 
 
@@ -326,7 +462,7 @@ def format_trend_message(trend: Dict[str, Any], affiliate: Optional[Dict[str, An
     lines = [
         f"📈 <b>{e(trend['name'])}</b> — {trend['score']}/10",
         f"🏷️ {e(trend['opportunity_type'])} · {e(trend['source'])} {e(trend['community'])} "
-        f"({trend['points']} points, {trend['comments']} commentaires)",
+        f"({e(engagement_text(trend))})",
         f"🗺️ {e(trend['arbitrage'])}{e(detail)}",
         f"🔥 {e(trend['demand_signal'])}",
         f"🔑 <code>{e(trend['keyword'])}</code> · <code>{e(trend['keyword_fr'])}</code>",
@@ -408,7 +544,8 @@ def run_trends(dry_run: bool = False) -> Dict[str, int]:
 
 
 def _run_trends(dry_run: bool) -> Dict[str, int]:
-    print("📈 PIPELINE TENDANCES (Reddit OAuth, Hacker News, indice Google Suggest — gratuit)"
+    print("📈 PIPELINE TENDANCES (Reddit OAuth, Hacker News, Product Hunt, Google News US, "
+          "indice Google Suggest — gratuit)"
           + (" — DRY-RUN: démo, aucun appel, base temporaire" if dry_run else ""))
     client = None
     if not dry_run:
@@ -428,7 +565,7 @@ def _run_trends(dry_run: bool) -> Dict[str, int]:
 
 
 def _trends_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, int]:
-    posts = demo_posts() if dry_run else collect_reddit() + collect_hn()
+    posts = demo_posts() if dry_run else collect_all()
     candidates = prefilter(posts)
     stats.update(collected=len(posts), candidates=len(candidates))
     probe = ArbitrageProbe(dry_run)

@@ -7,6 +7,8 @@ import os
 import sys
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
+from html import escape as html_escape
 from types import SimpleNamespace
 
 import pytest
@@ -46,10 +48,42 @@ def _hn(item_id, score=50, hours_old=5, **extra):
             "time": int((datetime.now(timezone.utc) - timedelta(hours=hours_old)).timestamp()), **extra}
 
 
+def _ph_entry(post_id=1329988, title="GibHub", tagline="Retrieve and compare Git versions", hours_old=5,
+              published=None):
+    published = published or (datetime.now(timezone.utc) - timedelta(hours=hours_old)).astimezone(
+        timezone(timedelta(hours=-8))).isoformat(timespec="seconds")
+    content = html_escape(f"<p>{tagline}</p><p><a href='https://www.producthunt.com/products/x'>Discussion</a>\n|\n"
+                          f"<a href='https://www.producthunt.com/r/p/{post_id}'>Link</a></p>")
+    return (f"<entry><id>tag:www.producthunt.com,2005:Post/{post_id}</id><published>{published}</published>"
+            f"<link rel='alternate' type='text/html' href='https://www.producthunt.com/products/p{post_id}'/>"
+            f"<title>{title}</title><content type='html'>{content}</content>"
+            f"<author><name>secret_handle</name></author></entry>")
+
+
+def _ph_feed(*entries):
+    return ("<?xml version='1.0' encoding='UTF-8'?><feed xml:lang='en-US' xmlns='http://www.w3.org/2005/Atom'>"
+            "<title>Product Hunt</title>" + "".join(entries) + "</feed>")
+
+
+def _gnews_item(guid="CBMiabc", title="Viral heated lunch box sells out - Good Housekeeping", hours_old=5,
+                link="https://news.google.com/rss/articles/CBMiabc?oc=5"):
+    pub = format_datetime(datetime.now(timezone.utc) - timedelta(hours=hours_old), usegmt=True)
+    return (f"<item><title>{html_escape(title)}</title><link>{link}</link><guid isPermaLink='false'>{guid}</guid>"
+            f"<pubDate>{pub}</pubDate><description>&lt;a href=\"{link}\"&gt;x&lt;/a&gt;</description></item>")
+
+
+def _gnews_feed(*items):
+    return ("<?xml version='1.0' encoding='UTF-8' standalone='yes'?><rss version='2.0'><channel>"
+            "<title>Google News</title>" + "".join(items) + "</channel></rss>")
+
+
 class FakeWeb:
     """Faux requests.get: routes par URL, enregistre chaque appel."""
 
-    def __init__(self, reddit=None, hn_lists=None, hn_items=None, suggest=None, status=None, token=None):
+    def __init__(self, reddit=None, hn_lists=None, hn_items=None, suggest=None, status=None, token=None,
+                 product_hunt=None, gnews=None):
+        self.product_hunt = product_hunt if product_hunt is not None else _ph_feed()
+        self.gnews = gnews or {}              # requête (sans « when: ») -> flux XML
         self.token = token if token is not None else (200, {"access_token": "tok-123", "expires_in": 86400})
         self.token_calls = []
         self.reddit = reddit or {}            # (sub, listing) -> children
@@ -83,12 +117,21 @@ class FakeWeb:
         if "/item/" in url:
             item_id = int(url.rsplit("/", 1)[1].removesuffix(".json"))
             return self._response(self.hn_items.get(item_id))
+        if url == "https://www.producthunt.com/feed":
+            return self._raw(self.product_hunt)
+        if url == "https://news.google.com/rss/search":
+            return self._raw(self.gnews.get(params["q"].rsplit(" when:", 1)[0], _gnews_feed()))
         if "suggestqueries" in url:
             value = self.suggest.get(params["gl"], [])
             if isinstance(value, int):
                 return self._response(None, value)
             return self._response([params["q"], value])
         raise AssertionError(f"URL inattendue {url}")
+
+    @staticmethod
+    def _raw(content, status=200):
+        content = content.encode("utf-8") if isinstance(content, str) else content
+        return SimpleNamespace(status_code=status, content=content, json=lambda: json.loads(content))
 
     @staticmethod
     def _response(payload, status=200):
@@ -264,6 +307,103 @@ def test_hn_list_or_item_errors_are_skipped(web, capsys):
     assert "HTTP 503 sur showstories, liste ignorée" in capsys.readouterr().out
 
 
+# --- Flux RSS: Product Hunt et Google News US ---------------------------------------------
+
+def test_rss_defaults():
+    assert config.TRENDS_PRODUCT_HUNT_FEED == "https://www.producthunt.com/feed"
+    assert config.TRENDS_GNEWS_URL == "https://news.google.com/rss/search"
+    assert config.TRENDS_GNEWS_QUERIES == ["viral product", "trending gadget", "tiktok made me buy it",
+                                           "sold out gadget"]
+    assert config.TRENDS_RSS_MAX_PER_SOURCE == 3
+
+
+def test_product_hunt_entry_is_normalized_without_the_author(web):
+    web(product_hunt=_ph_feed(_ph_entry(1329988, hours_old=5)))
+    [post] = trends.collect_product_hunt()
+    assert post["id"] == "ph:1329988" and post["source"] == "Product Hunt" and post["kind"] == "saas"
+    assert post["url"] == "https://www.producthunt.com/products/p1329988" and post["title"] == "GibHub"
+    assert post["text"] == "Retrieve and compare Git versions"          # liens Discussion | Link retirés
+    assert (post["points"], post["comments"]) == (0, 0)
+    assert abs(post["created"] - (datetime.now(timezone.utc) - timedelta(hours=5))) < timedelta(minutes=1)
+    assert post["created"].tzinfo == timezone.utc
+    assert "secret_handle" not in json.dumps(post, default=str)
+
+
+@pytest.mark.parametrize("entry", [
+    _ph_entry(published="pas une date"),
+    _ph_entry(published="2026-11-24T20:38:27"),                          # sans fuseau
+    _ph_entry(title=""),
+    _ph_entry().replace("Post/1329988", "Comment/1"),
+])
+def test_invalid_product_hunt_entries_are_skipped(web, entry):
+    web(product_hunt=_ph_feed(entry, _ph_entry(7)))
+    assert [p["id"] for p in trends.collect_product_hunt()] == ["ph:7"]
+
+
+def test_google_news_item_is_normalized():
+    import xml.etree.ElementTree as ET
+    item = ET.fromstring(_gnews_item("CBMiabc", "Viral heated lunch box sells out - Good Housekeeping"))
+    post = trends.normalize_gnews_item(item, "viral product")
+    assert post["id"].startswith("gnews:") and len(post["id"]) == len("gnews:") + 16
+    assert post["id"] == trends.normalize_gnews_item(item, "autre requête")["id"]   # id stable
+    assert post["title"] == "Viral heated lunch box sells out" and post["kind"] == "produit"
+    assert post["text"] == "Média: Good Housekeeping\nRecherche Google News: viral product"
+    assert post["source"] == "Google News" and post["community"] == "US"
+    assert post["url"] == "https://news.google.com/rss/articles/CBMiabc?oc=5"
+    other = trends.normalize_gnews_item(ET.fromstring(_gnews_item(title="No outlet", link="javascript:x")), "q")
+    assert other["title"] == "No outlet" and other["url"] == ""
+
+
+def test_google_news_queries_target_the_us_and_recent_days(web, monkeypatch):
+    monkeypatch.setattr(config, "TRENDS_GNEWS_QUERIES", ["viral product", "trending gadget"])
+    pauses = []
+    monkeypatch.setattr(trends, "_pause", lambda: pauses.append(1))
+    fake = web(gnews={"viral product": _gnews_feed(_gnews_item("a")), "trending gadget": _gnews_feed(_gnews_item("b"))})
+    assert len(trends.collect_google_news()) == 2
+    calls = [c for c in fake.calls if "news.google.com" in c["url"]]
+    assert [c["params"] for c in calls] == [
+        {"q": "viral product when:3d", "hl": "en-US", "gl": "US", "ceid": "US:en"},
+        {"q": "trending gadget when:3d", "hl": "en-US", "gl": "US", "ceid": "US:en"}]
+    assert "radar-opportunites" in calls[0]["headers"]["User-Agent"]
+    assert pauses == [1]
+
+
+def test_google_news_error_abandons_the_next_queries(web, monkeypatch, capsys):
+    monkeypatch.setattr(config, "TRENDS_GNEWS_QUERIES", ["q1", "q2", "q3"])
+    monkeypatch.setattr(trends, "_pause", lambda: None)
+    fake = web(gnews={"q1": _gnews_feed(_gnews_item("a")), "q2": "<rss><channel><item>"})  # XML coupé
+    assert [p["text"].rsplit(": ", 1)[1] for p in trends.collect_google_news()] == ["q1"]
+    assert len([c for c in fake.calls if "news.google.com" in c["url"]]) == 2           # q3 jamais demandée
+    out = capsys.readouterr().out
+    assert "flux ignoré pour ce passage" in out and "requêtes suivantes abandonnées" in out
+
+
+@pytest.mark.parametrize("status, label", [({"producthunt.com/feed": 503}, "HTTP 503"),
+                                           ({"producthunt.com/feed": OSError("réseau coupé")}, "erreur")])
+def test_product_hunt_outage_is_a_warning(web, capsys, status, label):
+    web(status=status)
+    assert trends.collect_product_hunt() == []
+    out = capsys.readouterr().out
+    assert "Product Hunt (RSS)" in out and label in out and "flux ignoré pour ce passage" in out
+
+
+def test_feed_with_dtd_or_too_big_is_refused(monkeypatch):
+    with pytest.raises(ValueError, match="DTD"):
+        trends.parse_feed(b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><x>&a;</x>')
+    monkeypatch.setattr(config, "TRENDS_RSS_MAX_BYTES", 100)
+    with pytest.raises(ValueError, match="octets"):
+        trends.parse_feed(_gnews_feed(_gnews_item()).encode("utf-8"))
+
+
+def test_collect_all_survives_every_rss_failure(web, monkeypatch):
+    monkeypatch.setattr(config, "TRENDS_HN_LISTS", [("showstories", "Show HN")])
+    monkeypatch.setattr(config, "TRENDS_PRODUCT_SUBS", [])
+    monkeypatch.setattr(config, "TRENDS_SAAS_SUBS", [])
+    web(hn_lists={"showstories": [5]}, hn_items={5: _hn(5)},
+        status={"producthunt.com/feed": 500, "news.google.com": OSError("coupé")})
+    assert [p["id"] for p in trends.collect_all()] == ["hn:5"]
+
+
 # --- Pré-filtre -----------------------------------------------------------------------------
 
 @pytest.mark.parametrize("post, kept", [
@@ -294,6 +434,28 @@ def test_prefilter_drops_seen_stored_and_duplicates_then_ranks_and_caps(monkeypa
     assert [p["id"] for p in kept] == ["reddit:top", "reddit:mid"]
     out = capsys.readouterr().out
     assert "3 retenu(s) sur 6 — déjà vus: 3" in out and "2 analysé(s) au plus" in out
+
+
+def test_prefilter_keeps_recent_rss_items_without_votes_capped_per_feed(monkeypatch):
+    database.init_database()
+    monkeypatch.setattr(config, "TRENDS_MAX_ANALYSES", 1)
+    monkeypatch.setattr(config, "TRENDS_RSS_MAX_PER_SOURCE", 2)
+    database.mark_seen("trends:ph:seen", "trends_analysed")
+    posts = [_post("reddit:top", points=500), _post("reddit:two", points=400),
+             _post("ph:old", "Product Hunt", 0, 0, hours_old=80), _post("ph:seen", "Product Hunt", 0, 0),
+             _post("ph:a", "Product Hunt", 0, 0, hours_old=10), _post("ph:b", "Product Hunt", 0, 0, hours_old=2),
+             _post("ph:c", "Product Hunt", 0, 0, hours_old=5),
+             _post("gnews:x", "Google News", 0, 0, hours_old=1)]
+    kept = [p["id"] for p in trends.prefilter(posts, now=NOW)]
+    assert kept == ["reddit:top", "ph:b", "ph:c", "gnews:x"]     # Reddit plafonné, RSS: 2 plus récents par flux
+
+
+def test_rss_items_show_no_fake_votes():
+    post = {**_post("ph:1", "Product Hunt", 0, 0), "community": "Lancements", "title": "Tool"}
+    assert trends.llm_text(post).startswith("SOURCE: Product Hunt Lancements (flux RSS, sans votes)\n")
+    card = trends.format_trend_message({**ANALYSIS, **post, "arbitrage": trends.ARBITRAGE_UNKNOWN,
+                                        "suggest_counts": {}})
+    assert "Product Hunt Lancements (flux RSS, sans votes)" in card and "0 points" not in card
 
 
 def test_trends_seen_keys_do_not_collide_with_the_main_radar():
@@ -487,6 +649,22 @@ def test_reddit_outage_or_missing_credentials_keep_hn_and_suggest_running(monkey
     assert stats["collected"] == 1 and stats["analysed"] == 1          # le post Hacker News seul
     assert texts[0][1] == "saas" and len(telegram.texts) == 1
     assert [c["params"]["gl"] for c in fake.calls if "suggestqueries" in c["url"]] == ["us", "ch", "fr"]
+
+
+def test_full_pass_analyses_product_hunt_and_google_news(monkeypatch, web):
+    fake, texts, telegram = _real_pass_setup(monkeypatch, web)
+    monkeypatch.setattr(config, "TRENDS_GNEWS_QUERIES", ["viral product"])
+    fake.product_hunt = _ph_feed(_ph_entry(11))
+    fake.gnews = {"viral product": _gnews_feed(_gnews_item("g1"))}
+    stats = trends.run_trends()
+    assert stats["collected"] == 4 and stats["analysed"] == 3                # Reddit, Product Hunt, Google News
+    assert sorted(kind for _, kind in texts) == ["produit", "produit", "saas"]
+    assert any(t.startswith("SOURCE: Google News US (flux RSS, sans votes)") for t, _ in texts)
+    with database.get_db() as conn:
+        sources = sorted(r[0] for r in conn.execute("SELECT source FROM trends"))
+    assert sources == ["Google News", "Product Hunt", "Reddit"]
+    # l'indice Suggest CH/FR est calculé pour chaque article (3 marchés x 3 analyses)
+    assert len([c for c in fake.calls if "suggestqueries" in c["url"]]) == 9
 
 
 def test_failed_analysis_is_not_marked_seen(monkeypatch, web):
