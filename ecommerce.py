@@ -42,6 +42,7 @@ import config
 import database
 import ecommerce_telegram
 import launchpad
+import price_probe
 import scrapers
 from llm_client import LLMClient, UnpricedModelError
 
@@ -316,6 +317,15 @@ def compilation_reason(caption: str) -> Optional[str]:
     return None
 
 
+def sponsor_marker(caption: str) -> Optional[str]:
+    """Marqueur de sponsoring de la légende (#ad, #sponsored, paid partnership...), ou None.
+    Mot entier: « #adhd » ou « #adorable » ne comptent pas."""
+    for marker in config.ECOMMERCE_SPONSOR_MARKERS:
+        if re.search(r"(?<![\w#])" + re.escape(marker) + r"(?!\w)", caption or "", re.IGNORECASE):
+            return marker
+    return None
+
+
 def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> List[Dict[str, Any]]:
     """Garde seulement les vidéos jamais vues, de moins de 7 jours, qui ne sont pas des
     compilations multi-produits et ont au moins config.ECOMMERCE_MIN_BUY_SIGNALS signal(s)
@@ -323,7 +333,7 @@ def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> Li
     Aucun appel IA ici."""
     now = now or datetime.now(timezone.utc)
     oldest = now - timedelta(days=config.ECOMMERCE_MAX_AGE_DAYS)
-    kept, counts, seen_ids = [], {"vu": 0, "ancien": 0, "compilation": 0, "signaux": 0}, set()
+    kept, counts, seen_ids = [], {"vu": 0, "ancien": 0, "compilation": 0, "sponsor": 0, "signaux": 0}, set()
     for post in posts:
         if post["id"] in seen_ids or database.is_seen(post["id"]) or database.product_exists(post["id"]):
             counts["vu"] += 1
@@ -335,6 +345,9 @@ def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> Li
         if compilation_reason(post["caption"]):
             counts["compilation"] += 1
             continue
+        if sponsor_marker(post["caption"]):
+            counts["sponsor"] += 1  # pub déguisée: pas une viralité organique
+            continue
         signals = count_buy_signals(post["comments"])
         if signals < config.ECOMMERCE_MIN_BUY_SIGNALS:
             counts["signaux"] += 1
@@ -345,7 +358,7 @@ def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> Li
     emerging = sum(1 for p in kept if p["emerging"])
     print(f"  🧹 Pré-filtre: {len(kept)} retenue(s) sur {len(posts)} — déjà vues: {counts['vu']}, "
           f"plus de {config.ECOMMERCE_MAX_AGE_DAYS} jours: {counts['ancien']}, "
-          f"compilations: {counts['compilation']}, "
+          f"compilations: {counts['compilation']}, sponsorisées (#ad...): {counts['sponsor']}, "
           f"moins de {config.ECOMMERCE_MIN_BUY_SIGNALS} signal(aux) d'achat en commentaires: {counts['signaux']}")
     print(f"  🚀 Vélocité: {emerging} tendance(s) naissante(s) (< {config.ECOMMERCE_EMERGING_MAX_AGE_HOURS} h, "
           f"{config.ECOMMERCE_EMERGING_MIN_LIKES}-{config.ECOMMERCE_EMERGING_MAX_LIKES} likes, "
@@ -445,7 +458,11 @@ def _ecommerce_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, i
                 time.sleep(pause)
         if not dry_run:
             last_call = time.monotonic()
-        analysis = demo_analysis(post) if dry_run else client.qualify_product(llm_text(post), rejected)
+        if dry_run:
+            analysis = demo_analysis(post)
+        else:
+            context = price_probe.prices_context(price_probe.lookup(post["caption"]))
+            analysis = client.qualify_product(llm_text(post) + (f"\n\n{context}" if context else ""), rejected)
         if analysis is None:
             continue  # échec (fail closed): pas marqué vu, réessayé au prochain passage
         stats["analysed"] += 1

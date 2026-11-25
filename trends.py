@@ -58,6 +58,7 @@ import config
 import database
 import ecommerce_telegram
 import launchpad
+import price_probe
 import scrapers
 from llm_client import LLMClient, UnpricedModelError
 
@@ -476,6 +477,10 @@ def format_trend_message(trend: Dict[str, Any], affiliate: Optional[Dict[str, An
         lines += ["", files]
     if affiliate:
         lines += ["", ecommerce_telegram.affiliate_section(affiliate)]
+    check = ecommerce_telegram.verification_section(trend.get("score"), trend.get("keyword_fr") or trend.get("keyword"),
+                                                    trend.get("keyword"))
+    if check:
+        lines += ["", check]
     if str(trend.get("url") or "").startswith("http"):
         lines += ["", ecommerce_telegram._link(trend["url"], "Voir la discussion")]
     lines.append("<i>Indice Google Suggest: présence de suggestions, pas un volume de recherche.</i>")
@@ -578,7 +583,13 @@ def _trends_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, int]
                 time.sleep(pause)
         if not dry_run:
             last_call = time.monotonic()
-        analysis = demo_analysis(post) if dry_run else client.qualify_trend(llm_text(post), post["kind"])
+        if dry_run:
+            analysis = demo_analysis(post)
+        else:
+            # Prix réels constatés: seulement pour un produit physique (pas un outil logiciel)
+            context = (price_probe.prices_context(price_probe.lookup(post["title"]))
+                       if post["kind"] == "produit" else "")
+            analysis = client.qualify_trend(llm_text(post) + (f"\n\n{context}" if context else ""), post["kind"])
         if analysis is None:
             continue  # échec (fail closed): pas marqué vu, réessayé au prochain passage
         stats["analysed"] += 1

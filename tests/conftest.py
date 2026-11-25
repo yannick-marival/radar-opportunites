@@ -68,6 +68,8 @@ def isolated(tmp_path, monkeypatch):
     # les tests qui les réactivent (sinon chaque produit noté 9 appellerait le LLM)
     monkeypatch.setattr(config, "LAUNCHES_DIR", str(tmp_path / "launches"))
     monkeypatch.setattr(config, "LAUNCH_MIN_SCORE", 11)
+    # Recherche de prix DuckDuckGo désactivée sauf dans les tests qui la réactivent
+    monkeypatch.setattr(config, "PRICE_LOOKUP", False)
     # Jamais les vrais liens d'affiliation personnels: affiliates.json absent, modèle commité
     monkeypatch.setattr(config, "AFFILIATES_PATH", str(tmp_path / "affiliates.json"))
     monkeypatch.setattr(config, "AFFILIATES_EXAMPLE_PATH", os.path.join(ROOT, "affiliates.example.json"))

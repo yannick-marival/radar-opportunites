@@ -187,6 +187,8 @@ ECOMMERCE_COMPILATION_MIN_COUNT = 3
 ECOMMERCE_COMPILATION_NOUNS = ["finds", "must-haves", "must haves", "musthaves", "products", "gadgets",
                                "items", "things", "essentials", "deals"]
 ECOMMERCE_COMPILATION_WORDS = ["storefront", "promo code", "promo codes"]
+# Pub déguisée: légende avec un marqueur de sponsoring (mot entier, « #adhd » n'en est pas un)
+ECOMMERCE_SPONSOR_MARKERS = ["#ad", "#sponsored", "paid partnership", "commission earned"]
 # Score de vélocité (pré-filtre mathématique, avant IA): une vidéo récente au fort taux
 # de commentaires mais aux likes encore modérés est une tendance naissante, analysée en premier.
 ECOMMERCE_EMERGING_MAX_AGE_HOURS = 72
@@ -261,4 +263,14 @@ TRENDS_RSS_MAX_BYTES = 2_000_000         # flux plus gros refusé
 # Usine de lancement (launchpad.py): kit prêt à déployer si score >= LAUNCH_MIN_SCORE, dans
 # LAUNCHES_DIR (relatif au dossier du projet, ignoré par git)
 LAUNCHES_DIR = os.getenv("LAUNCHES_DIR") or "launches"
+# Fiches Telegram: liens de vérification (Meta Ad Library CH, Google Trends CH, AliExpress)
+# à partir de ce score
+VERIFY_LINKS_MIN_SCORE = int(os.getenv("VERIFY_LINKS_MIN_SCORE") or "7")
+# Prix réels constatés (price_probe.py): une recherche DuckDuckGo gratuite avant chaque
+# analyse produit; les prix CHF/EUR/USD des résultats sont donnés au QUALIFIER
+PRICE_LOOKUP = (os.getenv("PRICE_LOOKUP") or "true").lower() == "true"
+PRICE_SEARCH_RESULTS = 10
+PRICE_MAX_RESULTS = 8
+PRICE_MIN_AMOUNT = 0.5
+PRICE_MAX_AMOUNT = 10000
 LAUNCH_MIN_SCORE = int(os.getenv("LAUNCH_MIN_SCORE") or "7")

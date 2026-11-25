@@ -581,7 +581,8 @@ def test_trend_message_is_escaped_and_states_the_indicator_limit():
     assert '<a href="https://www.reddit.com/r/x/comments/abc/">Voir la discussion</a>' in text
     assert "🔑 <code>cast iron skillet</code> · <code>poêle en fonte</code>" in text
     assert "pas un volume de recherche" in text
-    assert "<a " not in trends.format_trend_message(_trend(url="javascript:alert(1)"))
+    unsafe = trends.format_trend_message(_trend(url="javascript:alert(1)"))
+    assert "javascript" not in unsafe and "Voir la discussion" not in unsafe
 
 
 # --- Passage complet ------------------------------------------------------------------------------

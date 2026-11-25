@@ -64,6 +64,33 @@ def amazon_url(keyword: str) -> str:
     return "https://www.amazon.com/s?k=" + urllib.parse.quote_plus(keyword.strip())
 
 
+def meta_ad_library_url(keyword: str) -> str:
+    """Bibliothèque publicitaire Meta: pubs actives en Suisse pour ce mot-clé."""
+    return "https://www.facebook.com/ads/library/?" + urllib.parse.urlencode({
+        "active_status": "active", "ad_type": "all", "country": "CH", "media_type": "all",
+        "q": keyword.strip(), "search_type": "keyword_unordered"})
+
+
+def google_trends_ch_url(keyword: str) -> str:
+    return "https://trends.google.com/trends/explore?" + urllib.parse.urlencode({"geo": "CH", "q": keyword.strip()})
+
+
+def verification_section(score: Any, keyword_ch: Optional[str], keyword_supplier: Optional[str]) -> str:
+    """Trois liens de vérification en un clic pour une opportunité notée >=
+    VERIFY_LINKS_MIN_SCORE: concurrence publicitaire et demande en Suisse (mot-clé
+    français si disponible), prix fournisseur (mot-clé anglais). Vide sinon."""
+    keyword_ch = str(keyword_ch or "").strip()
+    keyword_supplier = str(keyword_supplier or "").strip() or keyword_ch
+    if int(score or 0) < config.VERIFY_LINKS_MIN_SCORE or not keyword_ch:
+        return ""
+    return "\n".join([
+        "✅ <b>Vérifier en 1 clic</b>",
+        f"📣 Concurrence pub : {_link(meta_ad_library_url(keyword_ch), f'Meta Ad Library CH « {keyword_ch} »')}",
+        f"📊 Demande suisse : {_link(google_trends_ch_url(keyword_ch), f'Google Trends CH « {keyword_ch} »')}",
+        f"🏭 Prix fournisseur : {_link(aliexpress_url(keyword_supplier), f'AliExpress « {keyword_supplier} »')}",
+    ])
+
+
 def _link(url: str, label: str) -> str:
     return f'<a href="{html.escape(url, quote=True)}">{html.escape(label)}</a>'
 
@@ -135,6 +162,7 @@ def format_product_message(product: Dict[str, Any], affiliate: Optional[Dict[str
     aliexpress = " · ".join(_link(aliexpress_url(k), k) for k in keywords) or "—"
     amazon = " · ".join(_link(amazon_url(k), k) for k in keywords) or "—"
     video = _link(product["url"], "Ouvrir la vidéo") if product.get("url") else "—"
+    check = verification_section(product.get("score"), keywords[0], keywords[0]) if keywords else ""
     message = (
         f"🔥 <b>Produit viral détecté</b> — {int(product.get('score') or 0)}/10\n"
         f"{velocity_line(product)}\n"
@@ -148,7 +176,9 @@ def format_product_message(product: Dict[str, Any], affiliate: Optional[Dict[str
         + (f"\n{launchpad.kit_section(launchpad.decode_paths(product.get('launch_kit')))}\n"
            if launchpad.decode_paths(product.get("launch_kit")) else "")
         + f"\n🎬 <b>Vidéo source :</b> {video}\n"
-        + (f"\n{affiliate_section(affiliate)}\n\n" if affiliate else "")
+        + (f"\n{affiliate_section(affiliate)}\n" if affiliate else "")
+        + (f"\n{check}\n" if check else "")
+        + "\n"
         + f"🔎 <b>Sourcing (ajouter le produit à votre vitrine) :</b>\n"
         f"🛒 <b>AliExpress :</b> {aliexpress}\n"
         f"📦 <b>Amazon :</b> {amazon}"
