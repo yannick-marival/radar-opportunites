@@ -62,6 +62,8 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "TELEGRAM_BOT_TOKEN", "test-token")
     monkeypatch.setattr(config, "TELEGRAM_CHAT_ID", "42")
     monkeypatch.setattr(config, "APIFY_TOKEN", "")
+    monkeypatch.setattr(config, "REDDIT_CLIENT_ID", "")      # jamais d'identifiants Reddit réels
+    monkeypatch.setattr(config, "REDDIT_CLIENT_SECRET", "")
     # Jamais les vrais liens d'affiliation personnels: affiliates.json absent, modèle commité
     monkeypatch.setattr(config, "AFFILIATES_PATH", str(tmp_path / "affiliates.json"))
     monkeypatch.setattr(config, "AFFILIATES_EXAMPLE_PATH", os.path.join(ROOT, "affiliates.example.json"))

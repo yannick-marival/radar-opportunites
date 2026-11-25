@@ -1,0 +1,551 @@
+"""Pipeline gratuit --trends (lot 2): Reddit JSON public, API officielle Hacker News,
+indice Google Suggest, qualification courte, stockage, fiche Telegram.
+Base temporaire (conftest), réseau simulé: aucun appel réel."""
+import io
+import json
+import os
+import sys
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+
+import config
+import database
+import llm_client
+import radar
+import trends
+import weekly_report
+from llm_client import LLMClient, parse_trend
+
+NOW = datetime(2026, 11, 25, 12, 0, tzinfo=timezone.utc)
+ANALYSIS = {"score": 8, "opportunity_type": "Affiliation Rapide", "name": "Poêle en fonte",
+            "keyword": "cast iron skillet", "keyword_fr": "poêle en fonte", "demand_signal": "Beaucoup demandent où l'acheter.", "risks": "aucun"}
+
+
+def _reddit(post_id="abc123", sub="BuyItForLife", score=120, comments=30, hours_old=5, **extra):
+    return {"kind": "t3", "data": {"name": f"t3_{post_id}", "id": post_id, "subreddit": sub, "title": "Great pan",
+                                   "selftext": "Where to buy?", "author": "secret_handle", "score": score,
+                                   "num_comments": comments,
+                                   "created_utc": (datetime.now(timezone.utc) - timedelta(hours=hours_old)).timestamp(),
+                                   "permalink": f"/r/{sub}/comments/{post_id}/great_pan/", **extra}}
+
+
+def _hn(item_id, score=50, hours_old=5, **extra):
+    return {"id": item_id, "type": "story", "by": "secret_handle", "title": f"Show HN: tool {item_id}",
+            "text": "<p>Built a <i>thing</i></p>", "score": score, "descendants": 4,
+            "time": int((datetime.now(timezone.utc) - timedelta(hours=hours_old)).timestamp()), **extra}
+
+
+class FakeWeb:
+    """Faux requests.get: routes par URL, enregistre chaque appel."""
+
+    def __init__(self, reddit=None, hn_lists=None, hn_items=None, suggest=None, status=None, token=None):
+        self.token = token if token is not None else (200, {"access_token": "tok-123", "expires_in": 86400})
+        self.token_calls = []
+        self.reddit = reddit or {}            # (sub, listing) -> children
+        self.hn_lists = hn_lists or {}        # "showstories" -> [ids]
+        self.hn_items = hn_items or {}        # id -> item
+        self.suggest = suggest or {}          # gl -> [suggestions] ou status int
+        self.status = status or {}            # url contenant ... -> code HTTP
+        self.calls = []
+
+    def post(self, url, data=None, auth=None, headers=None, timeout=None):
+        self.token_calls.append({"url": url, "data": data, "auth": auth, "headers": headers or {}})
+        if isinstance(self.token, Exception):
+            raise self.token
+        status, payload = self.token
+        return self._response(payload, status)
+
+    def __call__(self, url, params=None, timeout=None, headers=None):
+        self.calls.append({"url": url, "params": params or {}, "headers": headers or {}})
+        for fragment, code in self.status.items():
+            if fragment in url:
+                if isinstance(code, Exception):
+                    raise code
+                return self._response(None, code)
+        if url.startswith("https://oauth.reddit.com/r/"):
+            assert (headers or {}).get("Authorization") == "bearer tok-123"
+            parts = url.split("/r/")[1].split("/")
+            sub, listing = parts[0], parts[1]
+            return self._response({"data": {"children": self.reddit.get((sub, listing), [])}})
+        if url.endswith("stories.json"):
+            return self._response(self.hn_lists.get(url.rsplit("/", 1)[1].removesuffix(".json"), []))
+        if "/item/" in url:
+            item_id = int(url.rsplit("/", 1)[1].removesuffix(".json"))
+            return self._response(self.hn_items.get(item_id))
+        if "suggestqueries" in url:
+            value = self.suggest.get(params["gl"], [])
+            if isinstance(value, int):
+                return self._response(None, value)
+            return self._response([params["q"], value])
+        raise AssertionError(f"URL inattendue {url}")
+
+    @staticmethod
+    def _response(payload, status=200):
+        content = json.dumps(payload).encode("utf-8")
+        return SimpleNamespace(status_code=status, content=content, json=lambda: json.loads(content))
+
+
+@pytest.fixture
+def web(monkeypatch):
+    monkeypatch.setattr(config, "REDDIT_CLIENT_ID", "test-id")
+    monkeypatch.setattr(config, "REDDIT_CLIENT_SECRET", "test-secret-xyz")
+
+    def install(**kwargs):
+        fake = FakeWeb(**kwargs)
+        monkeypatch.setattr(trends.requests, "get", fake)
+        monkeypatch.setattr(trends.requests, "post", fake.post)
+        return fake
+    return install
+
+
+def _post(post_id="reddit:a1", source="Reddit", points=100, comments=20, hours_old=5, kind="produit"):
+    return {"id": post_id, "source": source, "community": "r/x", "kind": kind, "url": "https://x", "title": "t",
+            "text": "", "points": points, "comments": comments, "created": NOW - timedelta(hours=hours_old)}
+
+
+# --- Réglages -------------------------------------------------------------------------
+
+def test_trends_defaults():
+    assert config.TRENDS_PRODUCT_SUBS == ["BuyItForLife", "ShutUpAndTakeMyMoney", "GoodValue", "amazonfinds"]
+    assert config.TRENDS_SAAS_SUBS == ["SomebodyMakeThis", "microsaas", "SaaS", "Entrepreneur"]
+    assert config.TRENDS_REDDIT_LISTINGS == ["hot", "new"]
+    assert (config.TRENDS_MAX_AGE_HOURS, config.TRENDS_REDDIT_MIN_SCORE, config.TRENDS_REDDIT_MIN_COMMENTS,
+            config.TRENDS_HN_MIN_SCORE) == (72, 40, 12, 30)
+    assert config.TRENDS_ALERT_SCORE == 7 and config.TRENDS_MAX_ANALYSES == 10
+    assert config.TRENDS_SUGGEST_MARKETS == [("us", "en"), ("ch", "fr"), ("fr", "fr")]
+    assert "radar-opportunites" in config.TRENDS_USER_AGENT
+
+
+def test_trends_env_overrides():
+    import subprocess
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("TRENDS_")}
+    code = ("import dotenv; dotenv.load_dotenv = lambda *a, **k: False; import config; "
+            "print(config.TRENDS_PRODUCT_SUBS, config.TRENDS_SAAS_SUBS, config.TRENDS_ALERT_SCORE, "
+            "config.TRENDS_MAX_ANALYSES)")
+    out = subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(os.path.dirname(__file__)),
+                         env={**clean, "TRENDS_PRODUCT_SUBS": " gadgets , ,BIFL ", "TRENDS_SAAS_SUBS": "SaaS",
+                              "TRENDS_ALERT_SCORE": "8", "TRENDS_MAX_ANALYSES": "3"},
+                         capture_output=True, text=True, check=True).stdout.strip()
+    assert out == "['gadgets', 'BIFL'] ['SaaS'] 8 3"
+
+
+# --- Reddit (API officielle OAuth) ---------------------------------------------------------
+
+def test_reddit_post_is_normalized_without_the_author():
+    post = trends.normalize_reddit_post(_reddit()["data"], "produit")
+    assert post["id"] == "reddit:abc123" and post["source"] == "Reddit" and post["community"] == "r/BuyItForLife"
+    assert post["url"] == "https://www.reddit.com/r/BuyItForLife/comments/abc123/great_pan/"
+    assert (post["points"], post["comments"], post["kind"]) == (120, 30, "produit")
+    assert "secret_handle" not in json.dumps(post, default=str)
+
+
+@pytest.mark.parametrize("extra", [{"stickied": True}, {"over_18": True}, {"created_utc": None},
+                                   {"name": "", "id": ""}])
+def test_pinned_nsfw_or_broken_reddit_posts_are_skipped(extra):
+    assert trends.normalize_reddit_post(_reddit(**extra)["data"], "produit") is None
+
+
+def test_reddit_reads_hot_and_new_of_both_families_with_a_dedicated_user_agent(web, monkeypatch):
+    monkeypatch.setattr(config, "TRENDS_PRODUCT_SUBS", ["BuyItForLife"])
+    monkeypatch.setattr(config, "TRENDS_SAAS_SUBS", ["SaaS"])
+    fake = web(reddit={("BuyItForLife", "hot"): [_reddit("1pan01")], ("SaaS", "new"): [_reddit("1saas1", sub="SaaS")]})
+    posts = trends.collect_reddit()
+    assert fake.token_calls == [{"url": "https://www.reddit.com/api/v1/access_token",
+                                 "data": {"grant_type": "client_credentials"}, "auth": ("test-id", "test-secret-xyz"),
+                                 "headers": {"User-Agent": config.TRENDS_USER_AGENT}}]
+    assert [c["url"] for c in fake.calls] == [
+        "https://oauth.reddit.com/r/BuyItForLife/hot", "https://oauth.reddit.com/r/BuyItForLife/new",
+        "https://oauth.reddit.com/r/SaaS/hot", "https://oauth.reddit.com/r/SaaS/new"]
+    assert all(c["headers"]["Authorization"] == "bearer tok-123" for c in fake.calls)
+    assert all(c["params"] == {"limit": 25, "raw_json": 1} for c in fake.calls)
+    assert all(c["headers"]["User-Agent"] == config.TRENDS_USER_AGENT for c in fake.calls)
+    assert [(p["id"], p["kind"]) for p in posts] == [("reddit:1pan01", "produit"), ("reddit:1saas1", "saas")]
+
+
+@pytest.mark.parametrize("client_id, secret", [("", "s"), ("id", ""), ("", "")])
+def test_missing_reddit_credentials_skip_reddit_without_any_call(web, monkeypatch, capsys, client_id, secret):
+    fake = web()
+    monkeypatch.setattr(config, "REDDIT_CLIENT_ID", client_id)
+    monkeypatch.setattr(config, "REDDIT_CLIENT_SECRET", secret)
+    assert trends.collect_reddit() == []
+    assert fake.token_calls == [] and fake.calls == []
+    assert "REDDIT_CLIENT_ID ou REDDIT_CLIENT_SECRET absent, Reddit ignoré" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("token, message", [
+    ((401, {"error": "invalid_grant"}), "jeton OAuth refusé (HTTP 401)"),
+    ((503, {"message": "max clients have been reached"}), "jeton OAuth refusé (HTTP 503)"),
+    ((200, {"error": "unsupported_grant_type"}), "réponse OAuth sans jeton"),
+    ((200, None), "réponse OAuth sans jeton"),
+    (ConnectionError("https://test-id:test-secret-xyz@www.reddit.com refused"), "à la demande du jeton OAuth"),
+])
+def test_refused_token_skips_reddit_and_never_shows_the_secret(web, capsys, token, message):
+    fake = web(token=token)
+    assert trends.collect_reddit() == []
+    assert fake.calls == []                                    # aucune liste sans jeton
+    out = capsys.readouterr().out
+    assert message in out and "Reddit ignoré pour ce passage" in out
+    assert "test-secret-xyz" not in out and "test-id" not in out
+
+
+def test_reddit_credentials_are_read_from_env_and_cleaned():
+    import subprocess
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("REDDIT_")}
+    code = ("import dotenv; dotenv.load_dotenv = lambda *a, **k: False; import config; "
+            "print(repr(config.REDDIT_CLIENT_ID), repr(config.REDDIT_CLIENT_SECRET))")
+    run = lambda env: subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(os.path.dirname(__file__)),
+                                     env={**clean, **env}, capture_output=True, text=True, check=True).stdout.strip()
+    assert run({}) == "'' ''"
+    assert run({"REDDIT_CLIENT_ID": ' "abc" ', "REDDIT_CLIENT_SECRET": " 'def' "}) == "'abc' 'def'"
+
+
+@pytest.mark.parametrize("failure", [429, 403, 503, ConnectionError("down")])
+def test_first_reddit_refusal_stops_reddit_for_the_pass(web, monkeypatch, capsys, failure):
+    monkeypatch.setattr(config, "TRENDS_PRODUCT_SUBS", ["BuyItForLife", "GoodValue"])
+    fake = web(reddit={("BuyItForLife", "hot"): [_reddit("1pan01")]}, status={"/r/BuyItForLife/new": failure})
+    posts = trends.collect_reddit()
+    assert [p["id"] for p in posts] == ["reddit:1pan01"]          # déjà lus: gardés
+    assert len(fake.calls) == 2                                # aucune insistance après le refus
+    assert "Reddit abandonné pour ce passage (Hacker News et Google Suggest continuent)" in capsys.readouterr().out
+
+
+def test_reddit_requests_are_spaced(web, monkeypatch):
+    pauses = []
+    monkeypatch.setattr(trends.time, "sleep", pauses.append)
+    monkeypatch.setattr(config, "TRENDS_PRODUCT_SUBS", ["A"])
+    monkeypatch.setattr(config, "TRENDS_SAAS_SUBS", [])
+    web()
+    trends.collect_reddit()
+    assert pauses == [config.TRENDS_REQUEST_PAUSE_SECS] and config.TRENDS_REQUEST_PAUSE_SECS == 1
+
+
+# --- Hacker News (API officielle) -----------------------------------------------------------
+
+def test_hn_item_is_normalized_without_the_author():
+    post = trends.normalize_hn_item(_hn(42), "Show HN")
+    assert post["id"] == "hn:42" and post["url"] == "https://news.ycombinator.com/item?id=42"
+    assert post["text"] == "Built a thing" and post["kind"] == "saas" and post["community"] == "Show HN"
+    assert "secret_handle" not in json.dumps(post, default=str)
+
+
+@pytest.mark.parametrize("extra", [{"dead": True}, {"deleted": True}, {"type": "comment"}, {"time": None},
+                                   {"id": "42"}])
+def test_dead_deleted_or_non_story_hn_items_are_skipped(extra):
+    assert trends.normalize_hn_item(_hn(42, **extra), "Show HN") is None
+
+
+def test_hn_reads_show_and_ask_lists_from_the_official_api(web, monkeypatch):
+    monkeypatch.setattr(config, "TRENDS_HN_MAX_ITEMS", 2)
+    fake = web(hn_lists={"showstories": [1, 2, 3], "askstories": [4]},
+               hn_items={1: _hn(1), 2: _hn(2), 3: _hn(3), 4: _hn(4)})
+    posts = trends.collect_hn()
+    assert [p["id"] for p in posts] == ["hn:1", "hn:2", "hn:4"]                  # 2 items max par liste
+    assert [p["community"] for p in posts] == ["Show HN", "Show HN", "Ask HN"]
+    assert fake.calls[0]["url"] == "https://hacker-news.firebaseio.com/v0/showstories.json"
+    assert "https://hacker-news.firebaseio.com/v0/item/1.json" in [c["url"] for c in fake.calls]
+
+
+def test_hn_list_or_item_errors_are_skipped(web, capsys):
+    web(hn_lists={"askstories": [7, 8]}, hn_items={8: _hn(8)}, status={"showstories": 503, "item/7.json": 500})
+    assert [p["id"] for p in trends.collect_hn()] == ["hn:8"]
+    assert "HTTP 503 sur showstories, liste ignorée" in capsys.readouterr().out
+
+
+# --- Pré-filtre -----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("post, kept", [
+    (_post(points=40, comments=0), True),
+    (_post(points=39, comments=11), False),
+    (_post(points=0, comments=12), True),
+    (_post("hn:1", "Hacker News", points=30, comments=0), True),
+    (_post("hn:1", "Hacker News", points=29, comments=99), False),     # HN: seul le score compte
+    (_post(hours_old=71), True),
+    (_post(hours_old=73), False),
+])
+def test_prefilter_thresholds(post, kept):
+    database.init_database()
+    assert (trends.prefilter([post], now=NOW) != []) is kept
+
+
+def test_prefilter_drops_seen_stored_and_duplicates_then_ranks_and_caps(monkeypatch, capsys):
+    database.init_database()
+    monkeypatch.setattr(config, "TRENDS_MAX_ANALYSES", 2)
+    database.mark_seen("trends:reddit:seen", "trends_analysed")
+    database.insert_trend({**ANALYSIS, "external_id": "reddit:stored", "source": "Reddit", "community": "r/x",
+                           "kind": "produit", "url": "https://x", "title": "t", "points": 1, "comments": 1,
+                           "arbitrage": trends.ARBITRAGE_UNKNOWN, "suggest_counts": {}})
+    posts = [_post("reddit:low", points=50, comments=0), _post("reddit:top", points=500, comments=50),
+             _post("reddit:mid", points=100, comments=20), _post("reddit:mid", points=100, comments=20),
+             _post("reddit:seen"), _post("reddit:stored")]
+    kept = trends.prefilter(posts, now=NOW)
+    assert [p["id"] for p in kept] == ["reddit:top", "reddit:mid"]
+    out = capsys.readouterr().out
+    assert "3 retenu(s) sur 6 — déjà vus: 3" in out and "2 analysé(s) au plus" in out
+
+
+def test_trends_seen_keys_do_not_collide_with_the_main_radar():
+    database.init_database()
+    database.mark_seen("reddit:a1", "rejected")                # vu par le radar principal
+    assert trends.prefilter([_post("reddit:a1")], now=NOW) != []
+
+
+def test_llm_text_has_no_author_and_is_capped():
+    post = {**_post(), "title": "Need a tool", "text": "x" * 5000}
+    text = trends.llm_text(post)
+    assert text.startswith("SOURCE: Reddit r/x (100 points, 20 commentaires)\nTITRE: Need a tool")
+    assert len(text) <= trends.MAX_LLM_CHARS + 20
+
+
+# --- Indice d'arbitrage (Google Suggest) -----------------------------------------------------
+
+@pytest.mark.parametrize("counts, label", [
+    ({"us": 8, "ch": 0, "fr": 0}, trends.ARBITRAGE_VIRGIN),
+    ({"us": 8, "ch": 3, "fr": 1}, trends.ARBITRAGE_EMERGING),
+    ({"us": 8, "ch": 0, "fr": 4}, trends.ARBITRAGE_PRESENT),       # 4 * 2 = 8: pas moins de la moitié
+    ({"us": 8, "ch": 8, "fr": 8}, trends.ARBITRAGE_PRESENT),
+    ({"us": 0, "ch": 5, "fr": 5}, trends.ARBITRAGE_NO_US),
+])
+def test_classify_arbitrage(counts, label):
+    assert trends.classify_arbitrage(counts) == label
+
+
+def test_probe_queries_us_in_english_and_ch_fr_in_french(web):
+    fake = web(suggest={"us": ["cast iron skillet", "cast iron skillet care"], "ch": [], "fr": ["poêle en fonte"]})
+    result = trends.ArbitrageProbe().check("  Cast Iron   Skillet ", "Poêle en  fonte")
+    assert result == {"label": trends.ARBITRAGE_PRESENT, "counts": {"us": 2, "ch": 0, "fr": 1}}
+    assert [(c["params"]["gl"], c["params"]["hl"], c["params"]["q"]) for c in fake.calls] == [
+        ("us", "en", "cast iron skillet"), ("ch", "fr", "poêle en fonte"), ("fr", "fr", "poêle en fonte")]
+    assert all(c["url"] == trends.SUGGEST_URL and c["params"]["oe"] == "utf-8" for c in fake.calls)
+
+
+def test_probe_stops_for_the_pass_after_the_first_refusal(web, capsys):
+    fake = web(suggest={"us": ["a"], "ch": 429})
+    probe = trends.ArbitrageProbe()
+    assert probe.check("gadget", "gadget") == {"label": trends.ARBITRAGE_UNKNOWN, "counts": {}}
+    assert probe.check("other", "autre") == {"label": trends.ARBITRAGE_UNKNOWN, "counts": {}}
+    assert len(fake.calls) == 2                                # us puis ch refusé, plus rien ensuite
+    assert "Google Suggest: HTTP 429" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("content", [b"<html>captcha</html>", b'{"a": 1}', b'["q", "pas une liste"]'])
+def test_unreadable_suggest_answer_is_unavailable(monkeypatch, content):
+    monkeypatch.setattr(trends.requests, "get",
+                        lambda *a, **k: SimpleNamespace(status_code=200, content=content))
+    with pytest.raises(trends.SuggestUnavailable):
+        trends.suggestions("x", "us", "en")
+
+
+def test_probe_never_calls_in_dry_run_or_without_keyword(web):
+    fake = web()
+    assert trends.ArbitrageProbe(dry_run=True).check("x", "x")["label"] == trends.ARBITRAGE_UNKNOWN
+    assert trends.ArbitrageProbe().check("  ", "x")["label"] == trends.ARBITRAGE_UNKNOWN
+    assert trends.ArbitrageProbe().check("x", " ")["label"] == trends.ARBITRAGE_UNKNOWN
+    assert fake.calls == []
+
+
+# --- Qualification courte (LLM) ----------------------------------------------------------------
+
+def test_parse_trend_accepts_the_strict_schema():
+    assert parse_trend(json.dumps(ANALYSIS)) == ANALYSIS
+
+
+@pytest.mark.parametrize("change", [
+    {"score": 11}, {"score": "8"}, {"opportunity_type": "Dropshipping"}, {"name": ""}, {"keyword": " "},
+    {"keyword": "one two three four five six"}, {"keyword_fr": ""}, {"keyword_fr": "un deux trois quatre cinq six"}, {"demand_signal": "**fort**"}, {"risks": "```code```"},
+])
+def test_parse_trend_rejects_invalid_answers(change, capsys):
+    assert parse_trend(json.dumps({**ANALYSIS, **change})) is None
+    assert parse_trend(None) is None and parse_trend("pas du json") is None
+
+
+@pytest.mark.parametrize("kind, hint", [("produit", "produits physiques"), ("saas", "outils logiciels")])
+def test_qualify_trend_sends_the_post_and_its_family(monkeypatch, kind, hint):
+    sent = []
+
+    def fake_call(self, provider, messages, response_format=None):
+        sent.append(messages)
+        return llm_client.LLMResponse(json.dumps(ANALYSIS), provider.model, provider.name, 10, 0.0001)
+    monkeypatch.setattr(LLMClient, "_call_openai_compatible", fake_call)
+    client = LLMClient()
+    assert client.qualify_trend("TITRE: x", kind) == ANALYSIS
+    system, user = sent[0][0]["content"], sent[0][1]["content"]
+    assert "E-commerce Physique" in system and "Micro-SaaS / Outil IA" in system and "Affiliation Rapide" in system
+    assert "TITRE: x" in user and hint in user
+
+
+def test_qualify_trend_retries_once_then_gives_up(monkeypatch):
+    calls = []
+
+    def fake_call(self, provider, messages, response_format=None):
+        calls.append(1)
+        return llm_client.LLMResponse("pas du json", provider.model, provider.name, 10, 0.0)
+    monkeypatch.setattr(LLMClient, "_call_openai_compatible", fake_call)
+    assert LLMClient().qualify_trend("x", "saas") is None
+    assert len(calls) == 2
+
+
+def test_qualify_trend_respects_the_cost_cap(monkeypatch):
+    monkeypatch.setattr(LLMClient, "_call_openai_compatible", lambda *a, **k: pytest.fail("aucun appel"))
+    client = LLMClient()
+    client.total_cost = client.max_cost_per_run
+    assert client.qualify_trend("x", "saas") is None
+
+
+# --- Fiche Telegram ------------------------------------------------------------------------------
+
+def _trend(**extra):
+    return {**ANALYSIS, "id": 1, "source": "Reddit", "community": "r/BuyItForLife", "points": 120, "comments": 30,
+            "url": "https://www.reddit.com/r/x/comments/abc/", "arbitrage": trends.ARBITRAGE_VIRGIN,
+            "suggest_counts": {"us": 8, "ch": 0, "fr": 0}, **extra}
+
+
+def test_trend_message_is_escaped_and_states_the_indicator_limit():
+    text = trends.format_trend_message(_trend(name="Pan <script>", risks="a & b"))
+    assert "📈 <b>Pan &lt;script&gt;</b> — 8/10" in text and "a &amp; b" in text
+    assert "🗺️ Vierge en CH/FR (indice) (suggestions US 8, CH 0, FR 0)" in text
+    assert '<a href="https://www.reddit.com/r/x/comments/abc/">Voir la discussion</a>' in text
+    assert "🔑 <code>cast iron skillet</code> · <code>poêle en fonte</code>" in text
+    assert "pas un volume de recherche" in text
+    assert "<a " not in trends.format_trend_message(_trend(url="javascript:alert(1)"))
+
+
+# --- Passage complet ------------------------------------------------------------------------------
+
+class FakeTelegram:
+    def __init__(self):
+        self.texts = []
+
+    def __call__(self, request, timeout=None):
+        self.texts.append(json.loads(request.data)["text"])
+        return io.BytesIO(json.dumps({"ok": True, "result": {}}).encode())
+
+
+def _real_pass_setup(monkeypatch, web, analysis=ANALYSIS):
+    monkeypatch.setattr(config, "TRENDS_PRODUCT_SUBS", ["BuyItForLife"])
+    monkeypatch.setattr(config, "TRENDS_SAAS_SUBS", [])
+    monkeypatch.setattr(config, "TRENDS_HN_LISTS", [("showstories", "Show HN")])
+    fake = web(reddit={("BuyItForLife", "hot"): [_reddit("1pan01")]}, hn_lists={"showstories": [5]},
+               hn_items={5: _hn(5, score=10)}, suggest={"us": ["a", "b"], "ch": [], "fr": []})
+    texts = []
+
+    def fake_qualify(self, text, kind):
+        texts.append((text, kind))
+        return dict(analysis) if analysis else None
+    monkeypatch.setattr(LLMClient, "qualify_trend", fake_qualify)
+    telegram = FakeTelegram()
+    monkeypatch.setattr(urllib.request, "urlopen", telegram)
+    return fake, texts, telegram
+
+
+def _run_cost_rows():
+    with database.get_db() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT mode, apify_cost_usd, llm_cost_usd, items_analyzed, alerts_sent FROM run_costs")]
+
+
+def test_full_trends_pass_then_second_pass_does_nothing(monkeypatch, web):
+    fake, texts, telegram = _real_pass_setup(monkeypatch, web)
+    first = trends.run_trends()
+    assert first == {"collected": 2, "candidates": 1, "analysed": 1, "stored": 1, "notified": 1}
+    assert texts[0][1] == "produit" and "secret_handle" not in texts[0][0]
+    assert len(telegram.texts) == 1 and "Vierge en CH/FR (indice)" in telegram.texts[0]
+    with database.get_db() as conn:
+        row = dict(conn.execute("SELECT * FROM trends").fetchone())
+    assert row["external_id"] == "reddit:1pan01" and row["arbitrage"] == trends.ARBITRAGE_VIRGIN
+    assert json.loads(row["suggest_counts"]) == {"us": 2, "ch": 0, "fr": 0}
+    assert "secret_handle" not in json.dumps(row, default=str)
+    assert _run_cost_rows() == [{"mode": "trends", "apify_cost_usd": 0.0, "llm_cost_usd": 0.0,
+                                 "items_analyzed": 1, "alerts_sent": 1}]
+
+    second = trends.run_trends()
+    assert second == {"collected": 2, "candidates": 0, "analysed": 0, "stored": 0, "notified": 0}
+    assert len(texts) == 1 and len(telegram.texts) == 1
+
+
+@pytest.mark.parametrize("token", [(503, {"message": "max clients have been reached"}), None])
+def test_reddit_outage_or_missing_credentials_keep_hn_and_suggest_running(monkeypatch, web, token):
+    fake, texts, telegram = _real_pass_setup(monkeypatch, web)
+    fake.hn_items[5] = _hn(5, score=80)
+    if token:
+        fake.token = token
+    else:
+        monkeypatch.setattr(config, "REDDIT_CLIENT_ID", "")
+    stats = trends.run_trends()
+    assert stats["collected"] == 1 and stats["analysed"] == 1          # le post Hacker News seul
+    assert texts[0][1] == "saas" and len(telegram.texts) == 1
+    assert [c["params"]["gl"] for c in fake.calls if "suggestqueries" in c["url"]] == ["us", "ch", "fr"]
+
+
+def test_failed_analysis_is_not_marked_seen(monkeypatch, web):
+    _real_pass_setup(monkeypatch, web, analysis=None)
+    assert trends.run_trends()["analysed"] == 0
+    assert not database.is_seen("trends:reddit:1pan01")
+
+
+def test_low_score_is_stored_but_not_sent(monkeypatch, web):
+    _, _, telegram = _real_pass_setup(monkeypatch, web, analysis={**ANALYSIS, "score": 6})
+    assert trends.run_trends()["stored"] == 1
+    assert telegram.texts == []
+
+
+def test_trends_pass_never_calls_apify(monkeypatch, web):
+    import scrapers
+    monkeypatch.setattr(config, "APIFY_TOKEN", "apify-test-token")
+    monkeypatch.setattr(scrapers, "ApifyClient", lambda *a, **k: pytest.fail("Apify interdit dans --trends"))
+    _real_pass_setup(monkeypatch, web)
+    trends.run_trends()
+
+
+def test_trends_dry_run_calls_nothing_and_never_touches_the_database(monkeypatch, isolated, capsys):
+    def forbidden(*a, **k):
+        raise AssertionError("aucun appel en dry-run")
+    monkeypatch.setattr(trends.requests, "get", forbidden)
+    monkeypatch.setattr(urllib.request, "urlopen", forbidden)
+    monkeypatch.setattr(LLMClient, "qualify_trend", forbidden)
+    stats = trends.run_trends(dry_run=True)
+    assert stats == {"collected": 2, "candidates": 1, "analysed": 1, "stored": 1, "notified": 0}
+    assert not os.path.exists(isolated) and config.DB_PATH == isolated
+    assert "1 fiche(s) tendance simulée(s), rien envoyé" in capsys.readouterr().out
+
+
+def test_trends_are_purged_after_90_days():
+    database.init_database()
+    with database.get_db() as conn:
+        conn.execute("""INSERT INTO trends (external_id, created_at, source, community, kind, url, title, points,
+                        comments, score, opportunity_type, name, keyword, keyword_fr, demand_signal, risks, arbitrage,
+                        suggest_counts) VALUES ('reddit:old', datetime('now', '-91 days'), 'Reddit', 'r/x', 'produit',
+                        'https://x', 't', 1, 1, 8, 'Affiliation Rapide', 'n', 'k', 'kf', 'd', 'r', 'a', '{}')""")
+        conn.commit()
+    database.init_database()
+    assert not database.trend_exists("reddit:old")
+
+
+def test_weekly_report_includes_trends(monkeypatch, web):
+    _real_pass_setup(monkeypatch, web, analysis={**ANALYSIS, "score": 9, "name": "Poêle tendance"})
+    trends.run_trends()
+    with database.get_db() as conn:
+        data = weekly_report.collect(conn)
+    assert data["count"] == 1 and data["top"][0]["name"] == "Poêle tendance"
+    assert data["top"][0]["source"] == "Tendance Reddit"
+
+
+# --- CLI ------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("argv", [["--trends"], ["--trends", "--dry-run"]])
+def test_cli_routes_trends(monkeypatch, argv):
+    calls = []
+    monkeypatch.setattr(trends, "run_trends", lambda dry_run=False: calls.append(dry_run) or {})
+    monkeypatch.setattr(sys, "argv", ["radar.py", *argv])
+    radar.main()
+    assert calls == ["--dry-run" in argv]
+
+
+@pytest.mark.parametrize("other", ["--ecommerce", "--explain", "--test-telegram", "--weekly-report"])
+def test_cli_trends_does_not_combine(monkeypatch, other):
+    monkeypatch.setattr(sys, "argv", ["radar.py", "--trends", other])
+    with pytest.raises(SystemExit) as exit_info:
+        radar.main()
+    assert exit_info.value.code == 2

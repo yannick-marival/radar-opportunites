@@ -107,6 +107,21 @@ Pipeline séparé du radar freelance (`ecommerce.py`, `ecommerce_telegram.py`, t
 
 NLPD : ni pseudo d'auteur ni pseudo de commentateur n'est envoyé au LLM ni stocké ; le texte des commentaires est envoyé au LLM mais jamais stocké ; le lien de la vidéo (qui contient le pseudo de l'auteur) est stocké et envoyé sur Telegram. Purge après 90 jours.
 
+### Pipeline gratuit de tendances : Reddit, Hacker News, indice CH/FR
+
+```bash
+python radar.py --trends            # vrai passage (Reddit OAuth, Hacker News, Google Suggest, LLM, Telegram)
+python radar.py --trends --dry-run  # démo complète, aucun appel, base temporaire
+```
+
+1. **Collecte gratuite, sans Apify** (`trends.py`) :
+   - **Reddit, API officielle OAuth** : listes `hot` et `new` de `TRENDS_PRODUCT_SUBS` (produits physiques, défaut `BuyItForLife`, `ShutUpAndTakeMyMoney`, `GoodValue`, `amazonfinds`) et de `TRENDS_SAAS_SUBS` (frustrations et idées d'outils, défaut `SomebodyMakeThis`, `microsaas`, `SaaS`, `Entrepreneur`), 25 posts par liste, 1 s entre deux requêtes, User-Agent dédié. Il faut une appli Reddit de type **« script »** (reddit.com/prefs/apps) et ses identifiants dans `.env` : `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET` (jeton « application only », lecture seule). Le JSON public sans compte est refusé (HTTP 403, constaté le 2026-11-25). **Repli** : identifiants absents, jeton refusé (par ex. panne « max clients have been reached ») ou première erreur sur une liste → avertissement, Reddit ignoré pour ce passage, Hacker News et l'indice Google Suggest continuent. Le secret n'apparaît jamais dans le log. Les conditions de Reddit réservent l'accès gratuit à un usage non commercial : à vous d'en juger.
+   - **Hacker News, API officielle Firebase** (`hacker-news.firebaseio.com/v0`) : `showstories` (nouveaux outils) et `askstories` (demandes), 30 premiers items de chaque liste.
+2. **Pré-filtre Python, avant tout appel IA** : moins de **72 h**, jamais vu par `--trends` (clés `trends:` dans `seen_posts`, indépendantes du radar principal) ; Reddit : score **≥ 40** ou **≥ 12 commentaires** ; Hacker News : score **≥ 30**. Les plus engageants d'abord (points + 3 × commentaires), au plus `TRENDS_MAX_ANALYSES` (défaut 10) analyses par passage, espacées comme `--ecommerce` (`ECOMMERCE_LLM_MIN_INTERVAL_SECS`).
+3. **Qualification courte** (`LLMClient.qualify_trend`, QUALIFIER) en JSON strict, texte brut : `score`, `opportunity_type` (`E-commerce Physique`, `Affiliation Rapide` ou `Micro-SaaS / Outil IA`), `name`, `keyword` (anglais), `keyword_fr` (français), `demand_signal`, `risks`. Réponse invalide : un seul nouvel essai, puis fournisseur suivant ; échec : post non marqué vu.
+4. **Indice d'arbitrage US vs CH/FR** : nombre de suggestions Google (endpoint public `suggestqueries`, **non documenté**, 10 au plus) du mot-clé anglais aux États-Unis (`gl=us`, `hl=en`) et du mot-clé **français** en Suisse (`gl=ch`) et en France (`gl=fr`). Un mot anglais donne les mêmes suggestions partout (vérifié le 2026-11-25), d'où le mot-clé français. Classement : aucune suggestion US → « Pas de demande US mesurable » ; aucune en CH/FR → « Vierge en CH/FR (indice) » ; moins de la moitié des US → « Émergent en CH/FR (indice) » ; sinon « Déjà recherché en CH/FR ». **Ce n'est pas un volume de recherche**, seulement un indice grossier ; au premier refus, « Indice indisponible » pour le reste du passage.
+5. **Stockage** (table `trends`, sans pseudo, purge après 90 jours) puis **fiche Telegram** si score ≥ `TRENDS_ALERT_SCORE` (défaut 7), une seule fois. Le passage est enregistré dans `run_costs` (mode `trends`, coût LLM seulement) et ses tendances comptent dans `--weekly-report`.
+
 ### Budget hebdomadaire et bilan du dimanche
 
 ```bash
@@ -116,7 +131,7 @@ python radar.py --weekly-report --dry-run  # bilan affiché, rien envoyé, leads
 
 - **Comptabilité** (`budget.py`, table `run_costs` de `leads.db`) : chaque passage réel du radar et de `--ecommerce` enregistre une ligne : date (UTC), mode, coût Apify, coût LLM, éléments analysés, alertes envoyées. Ni pseudo, ni texte de post. Le coût Apify est le champ `usageTotalUsd` renvoyé par l'API Apify pour chaque run ; s'il manque, le **plafond du run** est compté (on surestime plutôt que de sous-estimer). Un run lancé est compté quel que soit son statut (`TIMED-OUT`, `FAILED`), et le passage est enregistré même s'il plante ensuite. Les `--dry-run` n'enregistrent rien.
 - **Coupe-circuit** : `WEEKLY_MAX_BUDGET_USD` (défaut **2.0** $) sur 7 jours glissants, **tous modes confondus**. Avant chaque run Apify payant (TikTok de `--ecommerce`, Reddit et X du radar), si la dépense des 7 jours (passages enregistrés + runs déjà lancés pendant ce passage) **atteint** le budget, ou le **dépasserait avec le plafond du run à venir** (0,50 $ pour TikTok, 0,25 $ par niche pour Reddit), le run est sauté avec un message `🛑`. Hacker News, DuckDuckGo et l'analyse LLM continuent. Les anciens collecteurs sans plafond (X, TikTok et Instagram via Apify dans le radar principal) ne sont sautés qu'une fois le budget atteint. Le budget est partagé : un radar principal qui lance Reddit via Apify sur plusieurs niches peut bloquer le run TikTok de `--ecommerce`.
-- **Bilan** (`weekly_report.py`) : dépenses de la semaine (total, Apify, LLM, détail par mode), budget consommé, **coût par opportunité** notée ≥ `WEEKLY_REPORT_MIN_SCORE` (défaut **7**, radar et e-commerce confondus) et **Top 3** (meilleur score d'abord ; à score égal, la plus récente), avec un lien vers chaque source. Message HTML échappé ; seuls les liens `http(s)` sont gardés.
+- **Bilan** (`weekly_report.py`) : dépenses de la semaine (total, Apify, LLM, détail par mode), budget consommé, **coût par opportunité** notée ≥ `WEEKLY_REPORT_MIN_SCORE` (défaut **7**, radar, e-commerce et `--trends` confondus) et **Top 3** (meilleur score d'abord ; à score égal, la plus récente), avec un lien vers chaque source. Message HTML échappé ; seuls les liens `http(s)` sont gardés.
 
 ### 5. Tableau de bord
 
@@ -147,6 +162,7 @@ radar-opportunites/
 ├── affiliate_matcher.py   # Liens d'affiliation (affiliates.json, ignoré par git)
 ├── budget.py              # Coût des passages (run_costs) et coupe-circuit hebdomadaire Apify
 ├── weekly_report.py       # Bilan hebdomadaire Telegram (--weekly-report)
+├── trends.py              # Tendances gratuites (--trends): Reddit OAuth, Hacker News, Google Suggest
 ├── affiliates.example.json # Modèle de règles d'affiliation
 ├── radar.py               # Orchestrateur
 ├── dashboard.py           # CRM Flask

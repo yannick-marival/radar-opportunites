@@ -178,6 +178,32 @@ def init_database():
 
         _ensure_run_costs(conn)
 
+        # Pipeline --trends. Aucun pseudo d'auteur stocké (NLPD): titre, analyse, lien.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS trends (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                external_id TEXT UNIQUE NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                source TEXT NOT NULL,
+                community TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                url TEXT NOT NULL,
+                title TEXT NOT NULL,
+                points INTEGER NOT NULL,
+                comments INTEGER NOT NULL,
+                score INTEGER NOT NULL,
+                opportunity_type TEXT NOT NULL,
+                name TEXT NOT NULL,
+                keyword TEXT NOT NULL,
+                keyword_fr TEXT NOT NULL,
+                demand_signal TEXT NOT NULL,
+                risks TEXT NOT NULL,
+                arbitrage TEXT NOT NULL,
+                suggest_counts TEXT NOT NULL,
+                notified_at DATETIME
+            )
+        """)
+
         # Purge automatique des opportunités anciennes (NLPD compliance)
         purge_old_opportunities(conn)
 
@@ -410,6 +436,10 @@ def purge_old_opportunities(conn=None):
         conn.execute("DELETE FROM ecommerce_products WHERE created_at < datetime('now', '-90 days')")
     except sqlite3.OperationalError:
         pass  # table pas encore créée (première initialisation)
+    try:
+        conn.execute("DELETE FROM trends WHERE created_at < datetime('now', '-90 days')")
+    except sqlite3.OperationalError:
+        pass
     return deleted
 
 
@@ -498,6 +528,53 @@ def recent_rejected_products(limit: int) -> List[Dict[str, Any]]:
         product["search_keywords"] = json.loads(product["search_keywords"] or "[]")
         products.append(product)
     return products
+
+
+# --- Tendances (--trends) ------------------------------------------------------
+
+def trend_exists(external_id: str) -> bool:
+    with get_db() as conn:
+        return conn.execute("SELECT 1 FROM trends WHERE external_id = ?", (external_id,)).fetchone() is not None
+
+
+def insert_trend(trend: Dict[str, Any]) -> Optional[int]:
+    """Stocke une tendance analysée. None si elle existe déjà."""
+    with get_db() as conn:
+        try:
+            cursor = conn.execute("""
+                INSERT INTO trends (external_id, source, community, kind, url, title, points, comments, score,
+                                    opportunity_type, name, keyword, keyword_fr, demand_signal, risks, arbitrage,
+                                    suggest_counts)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (trend["external_id"], trend["source"], trend["community"], trend["kind"], trend["url"],
+                  trend["title"], trend["points"], trend["comments"], trend["score"], trend["opportunity_type"],
+                  trend["name"], trend["keyword"], trend["keyword_fr"], trend["demand_signal"], trend["risks"], trend["arbitrage"],
+                  json.dumps(trend.get("suggest_counts") or {})))
+        except sqlite3.IntegrityError:
+            return None
+        conn.commit()
+        return cursor.lastrowid
+
+
+def trends_to_notify(min_score: int) -> List[Dict[str, Any]]:
+    """Tendances notées >= min_score et jamais notifiées."""
+    with get_db() as conn:
+        rows = conn.execute("""
+            SELECT * FROM trends WHERE score >= ? AND notified_at IS NULL ORDER BY score DESC, id
+        """, (min_score,)).fetchall()
+    trends = []
+    for row in rows:
+        trend = dict(row)
+        trend["suggest_counts"] = json.loads(trend["suggest_counts"] or "{}")
+        trends.append(trend)
+    return trends
+
+
+def mark_trend_notified(trend_id: int):
+    """Marque une tendance comme notifiée (seulement après un OK de Telegram)."""
+    with get_db() as conn:
+        conn.execute("UPDATE trends SET notified_at = datetime('now') WHERE id = ?", (trend_id,))
+        conn.commit()
 
 
 # --- Comptabilité des passages (budget.py) ------------------------------------

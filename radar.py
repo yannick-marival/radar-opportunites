@@ -623,6 +623,13 @@ def main():
     )
 
     parser.add_argument(
+        "--trends",
+        action="store_true",
+        help="Pipeline gratuit: tendances Reddit (JSON public) et Hacker News (API officielle), indice "
+             "Google Suggest US vs CH/FR, fiche Telegram si score >= TRENDS_ALERT_SCORE (avec --dry-run: démo)"
+    )
+
+    parser.add_argument(
         "--weekly-report",
         action="store_true",
         help="Bilan des 7 derniers jours sur Telegram: dépenses (run_costs), coût par opportunité "
@@ -644,11 +651,16 @@ def main():
         parser.error("--ecommerce et --explain ne se combinent pas")
     if args.weekly_report and (args.ecommerce or args.explain or args.test_telegram):
         parser.error("--weekly-report se combine seulement avec --dry-run")
+    if args.trends and (args.ecommerce or args.explain or args.test_telegram or args.weekly_report):
+        parser.error("--trends se combine seulement avec --dry-run")
 
     try:
         if args.test_telegram:
             import ecommerce_telegram
             sys.exit(0 if ecommerce_telegram.send_test_card() else 1)
+        elif args.trends:
+            import trends
+            trends.run_trends(dry_run=args.dry_run)
         elif args.weekly_report:
             import weekly_report
             sys.exit(0 if weekly_report.run_weekly_report(dry_run=args.dry_run) else 1)

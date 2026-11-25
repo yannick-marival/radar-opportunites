@@ -218,3 +218,32 @@ DB_PATH = "leads.db"
 WEEKLY_MAX_BUDGET_USD = float(os.getenv("WEEKLY_MAX_BUDGET_USD") or "2.0")
 # --weekly-report: opportunités comptées dans le coût par opportunité et le Top 3
 WEEKLY_REPORT_MIN_SCORE = int(os.getenv("WEEKLY_REPORT_MIN_SCORE") or "7")
+
+# Pipeline gratuit --trends (trends.py): Reddit JSON public, API officielle Hacker News,
+# indice Google Suggest. Aucun Apify, aucune clé.
+def _csv(value: str):
+    return [v.strip() for v in value.split(",") if v.strip()]
+
+
+TRENDS_PRODUCT_SUBS = _csv(os.getenv("TRENDS_PRODUCT_SUBS")
+                           or "BuyItForLife,ShutUpAndTakeMyMoney,GoodValue,amazonfinds")
+TRENDS_SAAS_SUBS = _csv(os.getenv("TRENDS_SAAS_SUBS") or "SomebodyMakeThis,microsaas,SaaS,Entrepreneur")
+# Reddit via l'API officielle OAuth (appli « script » sur reddit.com/prefs/apps, jeton
+# « application only », lecture seule). Sans identifiants: Reddit ignoré, le reste continue.
+REDDIT_CLIENT_ID = (os.getenv("REDDIT_CLIENT_ID") or "").strip().strip('"').strip("'")
+REDDIT_CLIENT_SECRET = (os.getenv("REDDIT_CLIENT_SECRET") or "").strip().strip('"').strip("'")
+TRENDS_REDDIT_LISTINGS = ["hot", "new"]
+TRENDS_REDDIT_LIMIT = 25                 # posts par liste
+TRENDS_HN_LISTS = [("showstories", "Show HN"), ("askstories", "Ask HN")]
+TRENDS_HN_MAX_ITEMS = 30                 # items lus par liste (un appel chacun)
+TRENDS_MAX_AGE_HOURS = 72
+TRENDS_REDDIT_MIN_SCORE = 40             # Reddit: score >= 40 ...
+TRENDS_REDDIT_MIN_COMMENTS = 12          # ... ou >= 12 commentaires
+TRENDS_HN_MIN_SCORE = 30
+TRENDS_MAX_ANALYSES = int(os.getenv("TRENDS_MAX_ANALYSES") or "10")  # analyses LLM par passage
+TRENDS_ALERT_SCORE = int(os.getenv("TRENDS_ALERT_SCORE") or "7")     # fiche Telegram si score >= 7
+# Indice d'arbitrage: (pays gl, langue hl), États-Unis en premier (référence). Mot-clé anglais
+# pour hl=en, français pour hl=fr: un mot anglais donne les mêmes suggestions partout.
+TRENDS_SUGGEST_MARKETS = [("us", "en"), ("ch", "fr"), ("fr", "fr")]
+TRENDS_REQUEST_PAUSE_SECS = 1            # entre deux requêtes Reddit ou Google
+TRENDS_USER_AGENT = "radar-opportunites/1.0 (trends; personal research script)"

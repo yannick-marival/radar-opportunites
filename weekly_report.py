@@ -1,7 +1,7 @@
 """
 Bilan hebdomadaire (radar.py --weekly-report): dépenses des 7 derniers jours
 (table run_costs), coût par opportunité notée >= WEEKLY_REPORT_MIN_SCORE et Top 3
-des meilleures opportunités (radar et e-commerce confondus), envoyé sur Telegram.
+des meilleures opportunités (radar, e-commerce et --trends confondus), envoyé sur Telegram.
 
 Avec --dry-run: le bilan est affiché, rien n'est envoyé, et leads.db est ouvert en
 lecture seule (aucune écriture, aucune migration).
@@ -50,11 +50,15 @@ def collect(conn, now: Optional[datetime] = None) -> Dict[str, Any]:
         FROM ecommerce_products WHERE created_at >= ? AND score >= ?
     """, (since, min_score))
     # Meilleur score d'abord; à score égal, la plus récente
-    best = sorted(opportunities + products, key=lambda o: o["created_at"] or "", reverse=True)
+    trends = _rows(conn, """
+        SELECT name, score, url, 'Tendance ' || source AS source, created_at
+        FROM trends WHERE created_at >= ? AND score >= ?
+    """, (since, min_score))
+    best = sorted(opportunities + products + trends, key=lambda o: o["created_at"] or "", reverse=True)
     best.sort(key=lambda o: o["score"], reverse=True)
     apify = sum(m["apify"] for m in by_mode)
     llm = sum(m["llm"] for m in by_mode)
-    count = len(opportunities) + len(products)
+    count = len(opportunities) + len(products) + len(trends)
     total = apify + llm
     return {"since": since, "until": now.strftime("%Y-%m-%d %H:%M:%S"), "by_mode": by_mode,
             "apify": apify, "llm": llm, "total": total, "runs": sum(m["runs"] for m in by_mode),

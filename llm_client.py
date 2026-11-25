@@ -461,6 +461,82 @@ def parse_product(content: Optional[str]) -> Optional[Dict[str, Any]]:
         return None
 
 
+TREND_TYPES = ("E-commerce Physique", "Affiliation Rapide", "Micro-SaaS / Outil IA")
+
+TREND_PROMPT = """Tu évalues une discussion récente de Reddit ou Hacker News pour un débutant en Suisse
+romande qui veut gagner un premier revenu avec un budget de 0: affiliation, petit e-commerce ou
+micro-SaaS / outil IA. Tu reçois la source, le titre et le texte (sans pseudos).
+
+NOTE DE 1 À 10:
+1. DEMANDE RÉELLE dans la discussion: des gens veulent acheter, cherchent un outil, décrivent une
+   frustration récurrente ou disent qu'ils paieraient. Une simple opinion ou une actualité: pas plus de 4.
+2. FAISABILITÉ pour un débutant seul, sans capital: produit trouvable chez un fournisseur ou un programme
+   d'affiliation, ou outil simple à construire.
+3. ABSENCE DE RISQUE LÉGAL OU PUBLICITAIRE. Note 1 à 3 (rejet): santé, médicament, complément,
+   finance spéculative, contrefaçon ou marque protégée, contenu adulte, armes, données personnelles
+   sensibles.
+- 9-10: demande forte ET faisable ET aucun risque
+- 7-8: bonne demande, faisable, risque faible
+- 4-6: demande faible ou floue
+- 1-3: risque ci-dessus, ou rien à vendre
+
+RÈGLES DE RÉPONSE:
+- Texte brut uniquement dans tous les champs: AUCUN Markdown (ni **gras**, ni *italique*,
+  ni titres #, ni blocs de code ```, ni listes à puces).
+- Ne rien inventer: si la discussion ne montre pas de demande, dis-le et note bas.
+- Aucune promesse de gain.
+
+RÉPONSE JSON (schéma imposé, tous les champs obligatoires):
+- score: entier de 1 à 10
+- opportunity_type: exactement « E-commerce Physique », « Affiliation Rapide » ou « Micro-SaaS / Outil IA »
+- name: nom générique du produit ou de l'idée, en français, sans marque protégée
+- keyword: 1 à 5 mots en anglais, ce qu'un acheteur américain taperait dans Google (ex: "cast iron skillet")
+- keyword_fr: 1 à 5 mots en français, ce qu'un acheteur suisse romand ou français taperait dans Google
+  pour la même chose (ex: "poêle en fonte"), sans marque
+- demand_signal: 1 phrase en français, la preuve de demande vue dans la discussion (ou son absence)
+- risks: risques légaux, publicitaires ou pratiques, en français, ou « aucun »"""
+
+
+class TrendQualification(BaseModel):
+    """Schéma de la réponse du QUALIFIER --trends (validation stricte)."""
+    model_config = ConfigDict(strict=True)
+
+    score: int = Field(ge=1, le=10)
+    opportunity_type: str
+    name: str = Field(min_length=1)
+    keyword: str = Field(min_length=1)
+    keyword_fr: str = Field(min_length=1)
+    demand_signal: str = Field(min_length=1)
+    risks: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def clean_fields(self):
+        if self.opportunity_type not in TREND_TYPES:
+            raise ValueError("tendance refusée: opportunity_type inconnu")
+        for field in (self.keyword, self.keyword_fr):
+            if not field.strip() or len(field.split()) > 5:
+                raise ValueError("tendance refusée: keyword et keyword_fr doivent faire 1 à 5 mots")
+        for marker in MARKDOWN_MARKERS:
+            if any(marker in t for t in (self.name, self.keyword, self.keyword_fr, self.demand_signal, self.risks)):
+                raise ValueError(f"tendance refusée: Markdown « {marker} » (texte brut uniquement)")
+        return self
+
+
+def parse_trend(content: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Valide strictement une réponse du QUALIFIER --trends. None si invalide."""
+    if not content:
+        return None
+    try:
+        return TrendQualification.model_validate_json(content).model_dump()
+    except ValidationError as e:
+        refused = [err["msg"] for err in e.errors() if "tendance refusée" in err["msg"]]
+        if refused:
+            print(f"  ⚠️ Qualifier tendances: {refused[0].removeprefix('Value error, ')}")
+        else:
+            print(f"  ⚠️ Qualifier tendances: réponse hors schéma ({e.error_count()} erreur(s))")
+        return None
+
+
 def strip_reasoning(content: Optional[str]) -> str:
     """Retire les blocs <think>...</think> des modèles à raisonnement (Qwen3)."""
     return re.sub(r"<think>.*?</think>", "", content or "", flags=re.S).strip()
@@ -881,6 +957,47 @@ Ce produit vaut-il la peine d'être promu ? Réponds avec le JSON imposé."""
                 if attempt == 1:
                     print(f"  ⚠️ Qualifier e-commerce ({provider.name}): réponse invalide, nouvel essai unique...")
         print("  ❌ Qualifier e-commerce: échec sur tous les providers")
+        return None
+
+    def qualify_trend(self, post_text: str, kind: str) -> Optional[Dict[str, Any]]:
+        """QUALIFIER --trends: évaluation courte d'une discussion Reddit / Hacker News.
+        Même règles que qualify_product(): validation stricte, un seul nouvel essai par
+        fournisseur, puis fournisseur suivant, plafond de coût vérifié avant chaque appel.
+        None = échec (fail closed)."""
+        providers = self.providers.get("qualifier", [])
+        if not providers:
+            print("  ⚠️ Aucun provider QUALIFIER configuré")
+            return None
+        self.calls_count["qualifier"] += 1
+        family = ("subreddit de produits physiques" if kind == "produit"
+                  else "communauté de frustrations, d'idées et d'outils logiciels")
+        user_prompt = f"""DISCUSSION À ÉVALUER ({family}, sans pseudos):
+{post_text}
+
+Y a-t-il une opportunité à saisir ? Réponds avec le JSON imposé."""
+        for provider in providers:
+            for attempt in (1, 2):
+                if self.total_cost >= self.max_cost_per_run:
+                    print(f"  ⚠️ Plafond de coût atteint ({self.max_cost_per_run}$), analyse de tendance interrompue")
+                    return None
+                if provider.name == "gemini":
+                    response = self._call_gemini(provider, TREND_PROMPT, user_prompt,
+                                                 response_schema=TrendQualification)
+                else:
+                    response = self._call_openai_compatible(
+                        provider,
+                        [{"role": "system", "content": TREND_PROMPT}, {"role": "user", "content": user_prompt}],
+                        response_format={"type": "json_object"},
+                    )
+                if not response:
+                    break
+                result = parse_trend(response.content)
+                if result is not None:
+                    print(f"  🤖 Qualifier tendances ({provider.name}/{provider.model}): {result['score']}/10")
+                    return result
+                if attempt == 1:
+                    print(f"  ⚠️ Qualifier tendances ({provider.name}): réponse invalide, nouvel essai unique...")
+        print("  ❌ Qualifier tendances: échec sur tous les providers")
         return None
 
     def audit(self, post_text: str, platform: str, niche: str, qualifier_score: int) -> Optional[Dict[str, Any]]:
