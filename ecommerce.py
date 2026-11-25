@@ -96,6 +96,10 @@ def _comments_by_video(client, videos: List[Dict[str, Any]]) -> Dict[str, List[s
     partagé: un commentaire est rattaché à la vidéo dont l'id apparaît dans ses
     champs de lien (videoWebUrl, awemeId...)."""
     by_dataset: Dict[str, List[str]] = {}
+    # Pseudo du créateur de chaque vidéo, en mémoire seulement (jamais stocké ni envoyé au
+    # LLM): ses réponses (« link in bio! ») ne sont pas une preuve de demande.
+    authors = {str(v.get("id")): str((v.get("authorMeta") or {}).get("name") or "").strip().lower()
+               for v in videos}
     for video in videos:
         match = _DATASET_RE.search(str(video.get("commentsDatasetUrl") or video.get("commentsDatasetURL") or ""))
         if match:
@@ -113,6 +117,9 @@ def _comments_by_video(client, videos: List[Dict[str, Any]]) -> Dict[str, List[s
             else:
                 links = " ".join(str(item.get(k) or "") for k in _COMMENT_VIDEO_KEYS)
                 owner = next((vid for vid in video_ids if vid and vid in links), None)
+            commenter = str(item.get("uniqueId") or "").strip().lower()
+            if owner and commenter and commenter == authors.get(owner):
+                continue  # réponse du créateur
             if owner and len(comments.setdefault(owner, [])) < config.ECOMMERCE_MAX_COMMENTS:
                 comments[owner].append(text)
     return comments
@@ -267,18 +274,44 @@ def _signals_re() -> re.Pattern:
                       re.IGNORECASE)
 
 
-def count_buy_signals(caption: str, comments: List[str]) -> int:
-    """Occurrences de signaux d'achat dans la légende et les commentaires."""
-    text = "\n".join([caption or "", *(comments or [])]).replace("’", "'")
+def count_buy_signals(comments: List[str]) -> int:
+    """Occurrences de signaux d'achat dans les commentaires (jamais dans la légende,
+    écrite par le créateur)."""
+    text = "\n".join(comments or []).replace("’", "'")
     return len(_signals_re().findall(text))
 
 
+def _compilation_re() -> re.Pattern:
+    nouns = sorted(config.ECOMMERCE_COMPILATION_NOUNS, key=len, reverse=True)
+    noun = "|".join(re.escape(n).replace(r"\ ", r"[\s-]+").replace(r"\-", r"[\s-]*") for n in nouns)
+    return re.compile(r"(?<![\w#])(\d{1,3})\s+(?:[^\W\d_][\w'’-]*\s+){0,3}(?:" + noun + r")(?!\w)", re.IGNORECASE)
+
+
+_SERIES_RE = re.compile(r"(?<!\w)(?:day|part|pt|ep|episode|no)\.?\s*$", re.IGNORECASE)
+
+
+def compilation_reason(caption: str) -> Optional[str]:
+    """Raison pour laquelle la légende annonce une compilation multi-produits, ou None."""
+    text = caption or ""
+    for match in _compilation_re().finditer(text):
+        # « Day 4 of amazon finds », « part 3 »: épisode d'une série, pas un nombre de produits
+        if _SERIES_RE.search(text[:match.start()]):
+            continue
+        if int(match.group(1)) >= config.ECOMMERCE_COMPILATION_MIN_COUNT:
+            return match.group(0)
+    for word in config.ECOMMERCE_COMPILATION_WORDS:
+        if re.search(r"(?<!\w)" + re.escape(word) + r"(?!\w)", text, re.IGNORECASE):
+            return word
+    return None
+
+
 def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> List[Dict[str, Any]]:
-    """Garde seulement les vidéos jamais vues, de moins de 7 jours, avec au moins
-    2 signaux d'achat. Aucun appel IA ici."""
+    """Garde seulement les vidéos jamais vues, de moins de 7 jours, qui ne sont pas des
+    compilations multi-produits et ont au moins 2 signaux d'achat dans leurs commentaires.
+    Aucun appel IA ici."""
     now = now or datetime.now(timezone.utc)
     oldest = now - timedelta(days=config.ECOMMERCE_MAX_AGE_DAYS)
-    kept, counts, seen_ids = [], {"vu": 0, "ancien": 0, "signaux": 0}, set()
+    kept, counts, seen_ids = [], {"vu": 0, "ancien": 0, "compilation": 0, "signaux": 0}, set()
     for post in posts:
         if post["id"] in seen_ids or database.is_seen(post["id"]) or database.product_exists(post["id"]):
             counts["vu"] += 1
@@ -287,7 +320,10 @@ def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> Li
         if not post.get("created") or post["created"] < oldest:
             counts["ancien"] += 1
             continue
-        signals = count_buy_signals(post["caption"], post["comments"])
+        if compilation_reason(post["caption"]):
+            counts["compilation"] += 1
+            continue
+        signals = count_buy_signals(post["comments"])
         if signals < config.ECOMMERCE_MIN_SIGNALS:
             counts["signaux"] += 1
             continue
@@ -297,7 +333,8 @@ def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> Li
     emerging = sum(1 for p in kept if p["emerging"])
     print(f"  🧹 Pré-filtre: {len(kept)} retenue(s) sur {len(posts)} — déjà vues: {counts['vu']}, "
           f"plus de {config.ECOMMERCE_MAX_AGE_DAYS} jours: {counts['ancien']}, "
-          f"moins de {config.ECOMMERCE_MIN_SIGNALS} signaux d'achat: {counts['signaux']}")
+          f"compilations: {counts['compilation']}, "
+          f"moins de {config.ECOMMERCE_MIN_SIGNALS} signaux d'achat en commentaires: {counts['signaux']}")
     print(f"  🚀 Vélocité: {emerging} tendance(s) naissante(s) (< {config.ECOMMERCE_EMERGING_MAX_AGE_HOURS} h, "
           f"{config.ECOMMERCE_EMERGING_MIN_LIKES}-{config.ECOMMERCE_EMERGING_MAX_LIKES} likes, "
           f"> {config.ECOMMERCE_EMERGING_MIN_COMMENT_RATIO:.1%} de commentaires par like, sinon "

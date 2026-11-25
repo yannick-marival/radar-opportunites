@@ -167,9 +167,20 @@ ECOMMERCE_MAX_CHARGE_USD = float(os.getenv("APIFY_ECOM_MAX_COST_USD") or "0.50")
 ECOMMERCE_TIMEOUT_SECS = int(os.getenv("ECOMMERCE_TIMEOUT_SECS") or "300")
 ECOMMERCE_MIN_SIGNALS = 2            # occurrences de signaux d'achat exigées avant tout appel IA
 ECOMMERCE_ALERT_SCORE = int(os.getenv("ECOMMERCE_ALERT_SCORE") or "7")  # fiche Telegram si score >= 7
-# Signaux d'achat cherchés dans la légende et les commentaires (insensible à la casse)
+# Signaux d'achat cherchés dans les COMMENTAIRES seulement (insensible à la casse): la légende
+# est écrite par le créateur (« link in bio », « prices », « storefront »), ce n'est pas une
+# preuve de demande. Les réponses du créateur dans ses propres commentaires sont écartées.
 ECOMMERCE_BUY_SIGNALS = ["where to buy", "need this", "link", "buy", "price", "amazon",
                          "lien", "acheter", "prix", "want"]
+# Compilations multi-produits d'influenceurs, écartées avant tout appel IA (run du
+# 2026-11-24: 7 vidéos notées 2-3/10 sur 8 étaient de ce type). Légende contenant:
+# - un nombre >= 3 suivi d'au plus 3 mots puis finds / must-haves / products / gadgets...
+#   (« 20 Amazon finds », « 20 UNIQUE AMAZON MUST-HAVES »);
+# - « storefront » (vitrine du créateur) ou « promo code(s) ».
+ECOMMERCE_COMPILATION_MIN_COUNT = 3
+ECOMMERCE_COMPILATION_NOUNS = ["finds", "must-haves", "must haves", "musthaves", "products", "gadgets",
+                               "items", "things", "essentials", "deals"]
+ECOMMERCE_COMPILATION_WORDS = ["storefront", "promo code", "promo codes"]
 # Score de vélocité (pré-filtre mathématique, avant IA): une vidéo récente au fort taux
 # de commentaires mais aux likes encore modérés est une tendance naissante, analysée en premier.
 ECOMMERCE_EMERGING_MAX_AGE_HOURS = 72

@@ -253,17 +253,24 @@ def _post(post_id="tiktok:1", days_old=1, caption="cool gadget", comments=("link
             "created": NOW - timedelta(days=days_old), "created_at": ""}
 
 
-@pytest.mark.parametrize("caption, comments, expected", [
-    ("cool gadget", ["Where to BUY this?"], 1),            # « where to buy » compte une fois
-    ("cool gadget", ["LINK?", "price??"], 2),
-    ("Lien en bio", ["je veux acheter", "prix ?"], 3),
-    ("I want it", ["need this", "amazon?"], 3),
-    ("links in bio", ["prices?"], 2),                       # pluriels
-    ("linkedin post", ["wanted"], 0),                       # pas des signaux
-    ("", [], 0),
+@pytest.mark.parametrize("comments, expected", [
+    (["Where to BUY this?"], 1),            # « where to buy » compte une fois
+    (["LINK?", "price??"], 2),
+    (["je veux acheter", "prix ?"], 2),
+    (["need this", "amazon?"], 2),
+    (["links please", "prices?"], 2),       # pluriels
+    (["linkedin post", "wanted"], 0),       # pas des signaux
+    ([], 0),
 ])
-def test_buy_signals_are_counted_case_insensitive(caption, comments, expected):
-    assert ecommerce.count_buy_signals(caption, comments) == expected
+def test_buy_signals_are_counted_case_insensitive_in_comments(comments, expected):
+    assert ecommerce.count_buy_signals(comments) == expected
+
+
+def test_caption_signals_written_by_the_creator_do_not_count():
+    database.init_database()
+    post = _post("tiktok:promo", caption="Link in bio to check prices! Buy now on Amazon", comments=("so cute",))
+    assert ecommerce.prefilter([post], now=NOW) == []
+    assert ecommerce.prefilter([_post("tiktok:real", caption="Link in bio")], now=NOW)[0]["buy_signals"] == 2
 
 
 def test_prefilter_keeps_only_new_recent_posts_with_two_signals(capsys):
@@ -277,12 +284,14 @@ def test_prefilter_keeps_only_new_recent_posts_with_two_signals(capsys):
         _post("tiktok:old", days_old=8),
         _post("tiktok:quiet", comments=("so cute",)),
         _post("tiktok:one", comments=("link?",)),
+        _post("tiktok:compil", caption="20 Amazon finds you need"),
     ]
     kept = ecommerce.prefilter(posts, now=NOW)
     assert [p["id"] for p in kept] == ["tiktok:ok"]
     assert kept[0]["buy_signals"] == 2
     out = capsys.readouterr().out
-    assert "déjà vues: 3" in out and "plus de 7 jours: 1" in out and "moins de 2 signaux d'achat: 2" in out
+    assert "déjà vues: 3" in out and "plus de 7 jours: 1" in out and "compilations: 1" in out
+    assert "moins de 2 signaux d'achat en commentaires: 2" in out
 
 
 def test_prefilter_settings():
@@ -1085,3 +1094,52 @@ def test_retry_after_is_capped_or_falls_back(monkeypatch, headers, expected):
 
 def test_interval_is_configurable():
     assert _config_value("ECOMMERCE_LLM_MIN_INTERVAL_SECS", ECOMMERCE_LLM_MIN_INTERVAL_SECS="10") == "10.0"
+
+
+# --- Compilations et réponses du créateur -------------------------------------
+
+@pytest.mark.parametrize("caption", [   # légendes réelles du run du 2026-11-24 (notées 2-3/10)
+    "20 Amazon finds that make everyday life 10x easier! Link in bio to check prices!",
+    "20 UNIQUE AMAZON MUST-HAVES you didn’t know you needed!",
+    "my favorite Amazon finds for desk essentials! Everything can be found in my storefront linked in",
+    "Shop my Amazon Storefront - link in bio",
+    "The best Deals and promo codes happening on Amazon today",
+    "Top 5 kitchen gadgets under $20",
+    "10 must haves for your car",
+])
+def test_compilations_are_detected(caption):
+    assert ecommerce.compilation_reason(caption)
+
+
+@pytest.mark.parametrize("caption", [
+    "This magnetic cable organizer saved my desk #tiktokmademebuyit",
+    "I bought 2 of these products and love them",       # moins de 3
+    "Day 4 of amazon finds", "part 3 amazon must haves", "Pt. 7 gadgets",   # épisodes d'une série
+    "10x easier finds", "#3 finds", "my store front", "",
+])
+def test_single_products_and_series_are_not_compilations(caption):
+    assert ecommerce.compilation_reason(caption) is None
+
+
+def test_compilation_settings():
+    assert config.ECOMMERCE_COMPILATION_MIN_COUNT == 3
+    assert {"storefront", "promo code", "promo codes"} == set(config.ECOMMERCE_COMPILATION_WORDS)
+
+
+def test_creator_replies_in_comments_are_dropped(apify):
+    # le pseudo sert seulement à la comparaison, en mémoire: il n'est jamais repris
+    apify(videos=[_video("7000000000000000001")],
+          comments={"c7000000000000000001": [{"text": "link in bio!", "uniqueId": "Someone"},
+                                             {"text": "where to buy?", "uniqueId": "fan1"},
+                                             {"text": "price?"}]})
+    post = ecommerce.collect_tiktok()[0]
+    assert post["comments"] == ["where to buy?", "price?"]
+    others = repr({k: v for k, v in post.items() if k != "url"})   # l'URL contient l'auteur (documenté)
+    assert "someone" not in others.lower() and "fan1" not in repr(post)
+
+
+def test_creator_replies_do_not_use_up_the_comment_quota(apify):
+    apify(videos=[_video("7000000000000000001")],
+          comments={"c7000000000000000001": [{"text": "link in bio", "uniqueId": "someone"}] * 3
+                    + [{"text": f"want {i}", "uniqueId": f"fan{i}"} for i in range(10)]})
+    assert len(ecommerce.collect_tiktok()[0]["comments"]) == config.ECOMMERCE_MAX_COMMENTS
