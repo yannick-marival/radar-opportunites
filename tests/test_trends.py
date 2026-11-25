@@ -81,8 +81,9 @@ class FakeWeb:
     """Faux requests.get: routes par URL, enregistre chaque appel."""
 
     def __init__(self, reddit=None, hn_lists=None, hn_items=None, suggest=None, status=None, token=None,
-                 product_hunt=None, gnews=None):
+                 product_hunt=None, gnews=None, gtrends=None):
         self.product_hunt = product_hunt if product_hunt is not None else _ph_feed()
+        self.gtrends = gtrends or {}          # pays (CH, US) -> flux XML, code HTTP ou exception
         self.gnews = gnews or {}              # requête (sans « when: ») -> flux XML
         self.token = token if token is not None else (200, {"access_token": "tok-123", "expires_in": 86400})
         self.token_calls = []
@@ -119,6 +120,11 @@ class FakeWeb:
             return self._response(self.hn_items.get(item_id))
         if url == "https://www.producthunt.com/feed":
             return self._raw(self.product_hunt)
+        if url == "https://trends.google.com/trending/rss":
+            feed = self.gtrends.get(params["geo"], _gnews_feed())
+            if isinstance(feed, Exception):
+                raise feed
+            return self._raw("", feed) if isinstance(feed, int) else self._raw(feed)
         if url == "https://news.google.com/rss/search":
             return self._raw(self.gnews.get(params["q"].rsplit(" when:", 1)[0], _gnews_feed()))
         if "suggestqueries" in url:

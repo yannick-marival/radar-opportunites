@@ -259,7 +259,13 @@ TRENDS_GNEWS_URL = "https://news.google.com/rss/search"
 # (opérateur OR de Google News; les virgules séparent plusieurs recherches).
 TRENDS_GNEWS_QUERIES = _csv(os.getenv("TRENDS_GNEWS_QUERIES")
                             or '"sold out" gadget OR "viral on TikTok" product OR "everyone is buying"')
-TRENDS_RSS_MAX_PER_SOURCE = int(os.getenv("TRENDS_RSS_MAX_PER_SOURCE") or "3")
+# Google Trends, flux RSS officiel des recherches en forte hausse, un flux par pays
+# (sans clé). Sujets culturels, jeux, sorties, événements commerciaux ou saisonniers:
+# le QUALIFIER cherche les produits dérivés légaux, accessoires ou logiciels à promouvoir.
+TRENDS_GTRENDS_URL = "https://trends.google.com/trending/rss"
+TRENDS_GTRENDS_GEOS = [g.upper() for g in _csv(os.getenv("TRENDS_GTRENDS_GEOS") or "CH,US")]
+TRENDS_GTRENDS_NEWS = 3                  # titres d'actualité liés transmis au LLM
+TRENDS_RSS_MAX_PER_SOURCE = int(os.getenv("TRENDS_RSS_MAX_PER_SOURCE") or "3")  # par flux (et par pays)
 TRENDS_RSS_MAX_BYTES = 2_000_000         # flux plus gros refusé
 
 # Usine de lancement (launchpad.py): kit prêt à déployer si score >= LAUNCH_MIN_SCORE, dans

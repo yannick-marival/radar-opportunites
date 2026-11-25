@@ -565,6 +565,27 @@ RÉPONSE JSON (schéma imposé, tous les champs obligatoires):
 """ + MONETIZATION_FIELDS
 
 
+# Sujets Google Trends (kind « evenement »): consigne ajoutée au message, TREND_PROMPT inchangé.
+EVENT_INSTRUCTIONS = """
+CONSIGNE POUR CE SUJET GOOGLE TRENDS (remplace la règle 1 pour la demande):
+- La demande se juge à l'ampleur des recherches et à l'intention d'achat que l'événement crée.
+- Si c'est un événement culturel, un jeu vidéo, une sortie (jeu, film, console, appareil) ou un
+  événement commercial ou saisonnier (ex: sortie d'un jeu très attendu, Black Friday), identifie les
+  produits dérivés LÉGAUX (produits officiels sous licence chez des revendeurs autorisés), les
+  accessoires hardware compatibles ou les logiciels et abonnements légitimes à promouvoir en
+  affiliation immédiate: opportunity_type « Affiliation Rapide »; name = la catégorie de produit
+  (sans marque protégée); keyword et keyword_fr = ce que taperait l'acheteur de CE produit, pas le
+  nom de l'événement.
+- Jamais de contrefaçon, de produit non officiel reprenant une marque ou un personnage, de
+  piratage, de clé de jeu revendue hors circuit officiel, de triche ni de streaming illégal: si
+  c'est la seule piste, note 1 à 3.
+- Personne, fait divers, drame, décès, politique, action ou cryptomonnaie, ou sport sans produit
+  associé: rien à vendre, note 1 à 3.
+- ready_to_post_script: vidéo courte qui relie l'événement au produit, sans prétendre à un
+  partenariat officiel ni utiliser de visuel protégé.
+"""
+
+
 class TrendQualification(BaseModel):
     """Schéma de la réponse du QUALIFIER --trends (validation stricte)."""
     model_config = ConfigDict(strict=True)
@@ -1044,8 +1065,11 @@ Ce produit vaut-il la peine d'être promu ? Réponds avec le JSON imposé."""
         self.calls_count["qualifier"] += 1
         family = ("source de produits physiques grand public" if kind == "produit"
                   else "source de frustrations, d'idées et d'outils logiciels")
+        if kind == "evenement":
+            family = "sujet de recherche Google en forte hausse"
         user_prompt = f"""DISCUSSION À ÉVALUER ({family}, sans pseudos):
 {post_text}
+{EVENT_INSTRUCTIONS if kind == "evenement" else ""}
 
 Y a-t-il une opportunité à saisir ? Réponds avec le JSON imposé."""
         for provider in providers:

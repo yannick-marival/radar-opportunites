@@ -19,6 +19,12 @@ Pipeline gratuit --trends (radar.py --trends): tendances produits et idées de M
      public, croisées ensuite avec l'indice Google Suggest CH/FR. Pas de recherche de prix
      (price_probe): un titre d'article ne nomme pas un produit précis.
      Le flux est réservé par Google à un usage personnel et non commercial.
+   - Google Trends, flux RSS officiel des recherches en forte hausse
+     (trends.google.com/trending/rss?geo=XX, un flux par pays de config.TRENDS_GTRENDS_GEOS):
+     sujet recherché, volume approximatif (« 2000+ ») et titres d'actualité liés. Famille
+     « evenement »: le QUALIFIER cherche les produits dérivés légaux, accessoires hardware
+     ou logiciels à promouvoir en affiliation (jamais de contrefaçon ni de piratage); le
+     kit de lancement (scripts vidéo dans launches/) suit la règle LAUNCH_MIN_SCORE.
    Un flux RSS en erreur (HTTP, réseau, XML invalide): avertissement, flux ignoré, le
    reste du passage continue. XML avec DTD ou de plus de TRENDS_RSS_MAX_BYTES refusé.
 2. Pré-filtre Python, AVANT tout appel IA: moins de 72 h, jamais vu par --trends,
@@ -47,6 +53,7 @@ import os
 import re
 import tempfile
 import time
+import urllib.parse
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from datetime import datetime, timedelta, timezone
@@ -70,8 +77,11 @@ HN_API = "https://hacker-news.firebaseio.com/v0"
 SUGGEST_URL = "https://suggestqueries.google.com/complete/search"
 PRODUCT_HUNT = "Product Hunt"
 GOOGLE_NEWS = "Google News"
-RSS_SOURCES = (PRODUCT_HUNT, GOOGLE_NEWS)  # sans votes ni commentaires
+GOOGLE_TRENDS = "Google Trends"
+RSS_SOURCES = (PRODUCT_HUNT, GOOGLE_NEWS, GOOGLE_TRENDS)  # sans votes ni commentaires
+KIND_EVENT = "evenement"  # sujet Google Trends: événement, jeu, sortie, saison
 ATOM = "{http://www.w3.org/2005/Atom}"
+HT = "{https://trends.google.com/trending/rss}"
 PH_FOOTER = ("Discussion", "|", "Link", "Discussion | Link")
 MAX_LLM_CHARS = 2500
 SEEN_PREFIX = "trends:"  # clé seen_posts propre à --trends (le radar principal garde les siennes)
@@ -323,9 +333,61 @@ def collect_google_news() -> List[Dict[str, Any]]:
     return posts
 
 
+def parse_traffic(text: str) -> int:
+    """« 2000+ » -> 2000, « 1,000+ » -> 1000, « 20K+ » -> 20000; 0 si illisible."""
+    match = re.match(r"\s*(\d[\d,]*(?:\.\d+)?)\s*([KkMm]?)", text or "")
+    if not match:
+        return 0
+    value = float(match.group(1).replace(",", ""))
+    return int(value * {"k": 1_000, "m": 1_000_000}.get(match.group(2).lower(), 1))
+
+
+def normalize_gtrends_item(item: ET.Element, geo: str) -> Optional[Dict[str, Any]]:
+    """Sujet Google Trends -> tendance. Id stable par pays et par sujet: un sujet qui reste
+    en tête plusieurs jours n'est analysé qu'une fois. Seuls les titres d'actualité et le
+    nom des médias sont lus (pas les images)."""
+    title = " ".join(_text(item.find("title")).split())
+    try:
+        created = parsedate_to_datetime(_text(item.find("pubDate")))
+    except (TypeError, ValueError):
+        return None
+    if not title or created is None or created.tzinfo is None:
+        return None
+    geo = geo.upper()
+    traffic = parse_traffic(_text(item.find(f"{HT}approx_traffic")))
+    news = []
+    for node in item.findall(f"{HT}news_item")[:config.TRENDS_GTRENDS_NEWS]:
+        headline = _text(node.find(f"{HT}news_item_title"))
+        if headline:
+            news.append(f"- {headline} ({_text(node.find(f'{HT}news_item_source')) or '?'})")
+    text = (f"Sujet en forte hausse sur Google {geo}: environ {traffic}+ recherches\n"
+            "Actualités liées:\n" + ("\n".join(news) or "(aucune)"))
+    return {
+        "id": f"gtrends:{geo.lower()}:" + hashlib.sha256(title.lower().encode("utf-8")).hexdigest()[:16],
+        "source": GOOGLE_TRENDS, "community": geo, "kind": KIND_EVENT,
+        "url": "https://trends.google.com/trends/explore?" + urllib.parse.urlencode({"geo": geo, "q": title}),
+        "title": title, "text": scrapers.truncate_text(text, MAX_LLM_CHARS),
+        "points": traffic, "comments": 0, "created": created.astimezone(timezone.utc),
+    }
+
+
+def collect_google_trends() -> List[Dict[str, Any]]:
+    """Un flux par pays; un pays en erreur est ignoré, les autres continuent."""
+    posts: List[Dict[str, Any]] = []
+    for index, geo in enumerate(config.TRENDS_GTRENDS_GEOS):
+        if index:
+            _pause()
+        root = _fetch_feed(f"Google Trends {geo} (RSS)", config.TRENDS_GTRENDS_URL, {"geo": geo})
+        if root is not None:
+            posts += [p for p in (normalize_gtrends_item(i, geo) for i in root.iter("item")) if p]
+    print(f"  📊 Google Trends (RSS, {', '.join(config.TRENDS_GTRENDS_GEOS)}): {len(posts)} sujet(s) en hausse")
+    return posts
+
+
 def collect_all() -> List[Dict[str, Any]]:
     """Toutes les sources: chacune gère ses erreurs, aucune n'arrête les autres."""
-    return collect_reddit() + collect_hn() + collect_product_hunt() + collect_google_news()
+    return (collect_reddit() + collect_hn() + collect_product_hunt() + collect_google_news()
+            + collect_google_trends())
 
 
 # --- Pré-filtre --------------------------------------------------------------------
@@ -342,7 +404,7 @@ def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> Li
     now = now or datetime.now(timezone.utc)
     oldest = now - timedelta(hours=config.TRENDS_MAX_AGE_HOURS)
     kept, counts, ids = [], {"vu": 0, "ancien": 0, "faible": 0}, set()
-    rss: Dict[str, List[Dict[str, Any]]] = {source: [] for source in RSS_SOURCES}
+    rss: Dict[Any, List[Dict[str, Any]]] = {}  # un seau par flux: (source, pays ou rubrique)
     for post in posts:
         if post["id"] in ids or database.is_seen(SEEN_PREFIX + post["id"]) or database.trend_exists(post["id"]):
             counts["vu"] += 1
@@ -351,8 +413,8 @@ def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> Li
         if post["created"] < oldest:
             counts["ancien"] += 1
             continue
-        if post["source"] in rss:
-            rss[post["source"]].append(post)  # sans votes: pas de seuil d'engagement
+        if post["source"] in RSS_SOURCES:
+            rss.setdefault((post["source"], post["community"]), []).append(post)  # sans votes: pas de seuil
             continue
         if not engaging(post):
             counts["faible"] += 1
@@ -360,8 +422,9 @@ def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> Li
         kept.append(post)
     kept.sort(key=lambda p: (p["points"] + 3 * p["comments"]), reverse=True)
     selected = kept[:config.TRENDS_MAX_ANALYSES]
-    for source, items in rss.items():
-        items.sort(key=lambda p: p["created"], reverse=True)  # les plus récents d'abord
+    for items in rss.values():
+        # Google Trends: les plus recherchés d'abord; sinon (points à 0) les plus récents
+        items.sort(key=lambda p: (p["points"], p["created"]), reverse=True)
         selected += items[:config.TRENDS_RSS_MAX_PER_SOURCE]
     rss_kept = sum(len(items) for items in rss.values())
     kept_total = len(kept) + rss_kept
@@ -375,6 +438,8 @@ def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> Li
 
 
 def engagement_text(post: Dict[str, Any]) -> str:
+    if post["source"] == GOOGLE_TRENDS:
+        return f"environ {post['points']}+ recherches"
     if post["source"] in RSS_SOURCES:
         return "flux RSS, sans votes"
     return f"{post['points']} points, {post['comments']} commentaires"
@@ -551,7 +616,7 @@ def run_trends(dry_run: bool = False) -> Dict[str, int]:
 
 
 def _run_trends(dry_run: bool) -> Dict[str, int]:
-    print("📈 PIPELINE TENDANCES (Reddit OAuth, Hacker News, Product Hunt, Google News US, "
+    print("📈 PIPELINE TENDANCES (Reddit OAuth, Hacker News, Product Hunt, Google News US, Google Trends, "
           "indice Google Suggest — gratuit)"
           + (" — DRY-RUN: démo, aucun appel, base temporaire" if dry_run else ""))
     client = None
