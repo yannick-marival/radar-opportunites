@@ -93,6 +93,22 @@ def affiliate_section(affiliate: Optional[Dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def monetization_section(item: Dict[str, Any], with_type: bool = True) -> str:
+    """Fiche de monétisation (lot 3). Lignes vides omises (produits d'avant le lot 3).
+    with_type=False: le type est déjà affiché ailleurs (fiche tendance)."""
+    e = lambda key: html.escape(str(item.get(key) or "").strip())
+    fields = ((("Type", "opportunity_type"),) if with_type else ()) + (
+        ("Unit economics", "unit_economics"), ("Arbitrage CH/FR", "arbitrage_ch_fr"),
+        ("Action sous 48 h", "monetization_action_plan"))
+    lines = [f"💼 <b>{label} :</b> {e(key)}" for label, key in fields if e(key)]
+    script = [(label, e(key)) for label, key in (("Hook", "script_hook"), ("Démo", "script_demo"),
+                                                 ("CTA", "script_cta")) if e(key)]
+    if script:
+        lines.append("🎬 <b>Script 15 s prêt à tourner</b>")
+        lines += [f"{label} : <code>{text}</code>" for label, text in script]
+    return "\n".join(lines)
+
+
 def velocity_line(product: Dict[str, Any]) -> str:
     likes = product.get("likes")
     if not likes:
@@ -126,8 +142,9 @@ def format_product_message(product: Dict[str, Any], affiliate: Optional[Dict[str
         f"<b>Marge :</b> {e('margin_potential')}\n"
         f"<b>Angle marketing :</b> {e('marketing_angle')}\n"
         f"<b>Accroche vidéo :</b> {e('video_hook')}\n"
-        f"<b>Risques :</b> {e('risks')}\n\n"
-        f"🎬 <b>Vidéo source :</b> {video}\n"
+        f"<b>Risques :</b> {e('risks')}\n"
+        + (f"\n{monetization_section(product)}\n" if monetization_section(product) else "")
+        + f"\n🎬 <b>Vidéo source :</b> {video}\n"
         + (f"\n{affiliate_section(affiliate)}\n\n" if affiliate else "")
         + f"🔎 <b>Sourcing (ajouter le produit à votre vitrine) :</b>\n"
         f"🛒 <b>AliExpress :</b> {aliexpress}\n"
@@ -248,6 +265,13 @@ DEMO_PRODUCT = {
     "search_keywords": ["magnetic cable organizer", "desk cable clips", "cable management magnetic"],
     "video_hook": "Your desk will never look messy again",
     "risks": "aucun (démonstration)",
+    "opportunity_type": "Affiliation Rapide",
+    "unit_economics": "Commission 3-5 % sur 15 $, soit 0,5-0,75 $ par vente (démonstration)",
+    "arbitrage_ch_fr": "Produit simple, livrable en Suisse et en France, peu de vidéos francophones (hypothèse)",
+    "monetization_action_plan": "Ajouter le produit à la vitrine Beacons et publier la vidéo du script",
+    "script_hook": "Ton bureau ne sera plus jamais en désordre",
+    "script_demo": "Avant/après: les câbles se clipsent sur l'aimant en 5 secondes",
+    "script_cta": "Le lien affilié est dans ma bio #pub",
     "url": "https://www.tiktok.com/",
     "likes": 8000, "comment_count": 240, "comment_ratio": 0.03, "emerging": True,
 }

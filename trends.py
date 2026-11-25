@@ -38,6 +38,7 @@ from typing import Any, Dict, List, Optional
 import requests
 
 import budget
+import affiliate_matcher
 import config
 import database
 import ecommerce_telegram
@@ -310,7 +311,14 @@ class ArbitrageProbe:
 
 # --- Fiche Telegram ------------------------------------------------------------------
 
-def format_trend_message(trend: Dict[str, Any]) -> str:
+def trend_affiliate(trend: Dict[str, Any], affiliates: Optional[Dict[str, Any]] = None):
+    """Lien affilié (affiliate_matcher) d'après le nom et les mots-clés de la tendance."""
+    return affiliate_matcher.match_affiliate(
+        {"product_name": trend.get("name"), "category": trend.get("opportunity_type"),
+         "search_keywords": [trend.get("keyword") or "", trend.get("keyword_fr") or ""]}, affiliates)
+
+
+def format_trend_message(trend: Dict[str, Any], affiliate: Optional[Dict[str, Any]] = None) -> str:
     e = html.escape
     counts = trend.get("suggest_counts") or {}
     detail = (" (suggestions " + ", ".join(f"{k.upper()} {v}" for k, v in counts.items()) + ")") if counts else ""
@@ -323,8 +331,13 @@ def format_trend_message(trend: Dict[str, Any]) -> str:
         f"🔑 <code>{e(trend['keyword'])}</code> · <code>{e(trend['keyword_fr'])}</code>",
         f"⚠️ {e(trend['risks'])}",
     ]
+    kit = ecommerce_telegram.monetization_section(trend, with_type=False)
+    if kit:
+        lines += ["", kit]
+    if affiliate:
+        lines += ["", ecommerce_telegram.affiliate_section(affiliate)]
     if str(trend.get("url") or "").startswith("http"):
-        lines.append(ecommerce_telegram._link(trend["url"], "Voir la discussion"))
+        lines += ["", ecommerce_telegram._link(trend["url"], "Voir la discussion")]
     lines.append("<i>Indice Google Suggest: présence de suggestions, pas un volume de recherche.</i>")
     return "\n".join(lines)
 
@@ -338,8 +351,9 @@ def notify_trends(dry_run: bool = False) -> int:
         print(f"  🧪 Dry-run: {len(trends)} fiche(s) tendance simulée(s), rien envoyé")
         return 0
     sent = 0
+    affiliates = affiliate_matcher.load_affiliates()
     for trend in trends:
-        if ecommerce_telegram.send_message(format_trend_message(trend)):
+        if ecommerce_telegram.send_message(format_trend_message(trend, trend_affiliate(trend, affiliates))):
             database.mark_trend_notified(trend["id"])
             sent += 1
     print(f"  📨 {sent}/{len(trends)} fiche(s) tendance envoyée(s) sur Telegram")
@@ -365,7 +379,12 @@ def demo_posts(now: Optional[datetime] = None) -> List[Dict[str, Any]]:
 def demo_analysis(post: Dict[str, Any]) -> Dict[str, Any]:
     return {"score": 8, "opportunity_type": "Affiliation Rapide", "name": "Poêle en fonte durable",
             "keyword": "cast iron skillet", "keyword_fr": "poêle en fonte", "demand_signal": "Beaucoup demandent où en acheter une.",
-            "risks": "aucun"}
+            "risks": "aucun", "unit_economics": "Commission 3-5 % sur 40 $, soit 1,2-2 $ par vente (démo)",
+            "arbitrage_ch_fr": "Produit connu en Suisse, peu de contenu francophone (hypothèse)",
+            "monetization_action_plan": "Ajouter la poêle à la vitrine Beacons et publier la vidéo du script",
+            "script_hook": "Cette poêle a 20 ans et elle est comme neuve",
+            "script_demo": "Œuf qui glisse sans huile, puis la poêle passe au four",
+            "script_cta": "Le lien affilié est dans ma bio #pub"}
 
 
 def run_trends(dry_run: bool = False) -> Dict[str, int]:

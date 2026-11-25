@@ -33,7 +33,18 @@ ANALYSIS = {
     "marketing_angle": "Avant/après d'un bureau rangé en 5 secondes.",
     "search_keywords": ["magnetic cable organizer", "desk cable clips & holder", "cable management"],
     "video_hook": "Your desk will never look messy again", "risks": "aucun",
+    "opportunity_type": "Affiliation Rapide",
+    "unit_economics": "Commission 3-5 % sur 15 $, soit 0,5-0,75 $ par vente",
+    "arbitrage_ch_fr": "Livrable en Suisse et en France, peu de vidéos francophones (hypothèse)",
+    "monetization_action_plan": "Ajouter le produit à la vitrine Beacons et publier la vidéo du script",
 }
+SCRIPT = {"hook": "Ton bureau ne sera plus jamais en désordre",
+          "demonstration": "Avant/après: les câbles se clipsent en 5 secondes",
+          "cta": "Le lien affilié est dans ma bio #pub"}
+# Réponse brute du QUALIFIER (script imbriqué) et résultat validé (script aplati)
+ANALYSIS_RAW = {**ANALYSIS, "ready_to_post_script": SCRIPT}
+ANALYSIS = {**ANALYSIS, "script_hook": SCRIPT["hook"], "script_demo": SCRIPT["demonstration"],
+            "script_cta": SCRIPT["cta"]}
 
 
 def _video(video_id, days_old=1, text="Magnetic cable organizer #tiktokmademebuyit", **extra):
@@ -338,11 +349,11 @@ def test_product_prompt_scores_demand_value_and_risks():
 
 
 def test_product_schema_is_strict():
-    assert parse_product(json.dumps(ANALYSIS)) == ANALYSIS
-    assert parse_product(json.dumps({**ANALYSIS, "score": "9"})) is None
-    assert parse_product(json.dumps({**ANALYSIS, "search_keywords": ["a", "b"]})) is None
-    assert parse_product(json.dumps({**ANALYSIS, "search_keywords": ["a", "b", " "]})) is None
-    assert parse_product(json.dumps({**ANALYSIS, "margin_potential": "Bonne marge"})) is None
+    assert parse_product(json.dumps(ANALYSIS_RAW)) == ANALYSIS
+    assert parse_product(json.dumps({**ANALYSIS_RAW, "score": "9"})) is None
+    assert parse_product(json.dumps({**ANALYSIS_RAW, "search_keywords": ["a", "b"]})) is None
+    assert parse_product(json.dumps({**ANALYSIS_RAW, "search_keywords": ["a", "b", " "]})) is None
+    assert parse_product(json.dumps({**ANALYSIS_RAW, "margin_potential": "Bonne marge"})) is None
     missing = dict(ANALYSIS)
     del missing["video_hook"]
     assert parse_product(json.dumps(missing)) is None
@@ -351,13 +362,13 @@ def test_product_schema_is_strict():
 @pytest.mark.parametrize("field", ["product_name", "category", "demand_proof", "marketing_angle",
                                    "video_hook", "risks"])
 def test_markdown_in_product_fields_is_refused(field, capsys):
-    assert parse_product(json.dumps({**ANALYSIS, field: "**Wow** gadget"})) is None
-    assert parse_product(json.dumps({**ANALYSIS, field: "```code```"})) is None
+    assert parse_product(json.dumps({**ANALYSIS_RAW, field: "**Wow** gadget"})) is None
+    assert parse_product(json.dumps({**ANALYSIS_RAW, field: "```code```"})) is None
     assert "Markdown" in capsys.readouterr().out
 
 
 def test_markdown_answer_gets_one_retry_on_gpt_oss_120b(monkeypatch):
-    answers = [json.dumps({**ANALYSIS, "video_hook": "**Wow**"}), json.dumps(ANALYSIS)]
+    answers = [json.dumps({**ANALYSIS_RAW, "video_hook": "**Wow**"}), json.dumps(ANALYSIS_RAW)]
     calls = []
 
     def fake_openai(self, provider, messages, response_format=None, max_retries=2):
@@ -846,7 +857,7 @@ def test_qualify_product_sends_the_rejected_examples_to_groq(monkeypatch):
 
     def fake_openai(self, provider, messages, response_format=None, max_retries=2):
         seen.append(messages[0]["content"])
-        return LLMResponse(json.dumps(ANALYSIS), "m", "groq", 0, 0.0)
+        return LLMResponse(json.dumps(ANALYSIS_RAW), "m", "groq", 0, 0.0)
     monkeypatch.setattr(LLMClient, "_call_openai_compatible", fake_openai)
     LLMClient().qualify_product("x", [{"product_name": "Lampe licorne", "category": "", "search_keywords": []}])
     assert "- Lampe licorne" in seen[0]

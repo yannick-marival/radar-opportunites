@@ -21,7 +21,15 @@ from llm_client import LLMClient, parse_trend
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=timezone.utc)
 ANALYSIS = {"score": 8, "opportunity_type": "Affiliation Rapide", "name": "Poêle en fonte",
-            "keyword": "cast iron skillet", "keyword_fr": "poêle en fonte", "demand_signal": "Beaucoup demandent où l'acheter.", "risks": "aucun"}
+            "keyword": "cast iron skillet", "keyword_fr": "poêle en fonte", "demand_signal": "Beaucoup demandent où l'acheter.", "risks": "aucun",
+            "unit_economics": "Commission 3-5 % sur 40 $, soit 1,2-2 $ par vente",
+            "arbitrage_ch_fr": "Produit connu en Suisse, peu de contenu francophone (hypothèse)",
+            "monetization_action_plan": "Ajouter la poêle à la vitrine Beacons et publier la vidéo du script"}
+SCRIPT = {"hook": "Cette poêle a 20 ans et elle est comme neuve", "demonstration": "Un œuf glisse sans huile",
+          "cta": "Le lien affilié est dans ma bio #pub"}
+ANALYSIS_RAW = {**ANALYSIS, "ready_to_post_script": SCRIPT}
+ANALYSIS = {**ANALYSIS, "script_hook": SCRIPT["hook"], "script_demo": SCRIPT["demonstration"],
+            "script_cta": SCRIPT["cta"]}
 
 
 def _reddit(post_id="abc123", sub="BuyItForLife", score=120, comments=30, hours_old=5, **extra):
@@ -351,7 +359,7 @@ def test_probe_never_calls_in_dry_run_or_without_keyword(web):
 # --- Qualification courte (LLM) ----------------------------------------------------------------
 
 def test_parse_trend_accepts_the_strict_schema():
-    assert parse_trend(json.dumps(ANALYSIS)) == ANALYSIS
+    assert parse_trend(json.dumps(ANALYSIS_RAW)) == ANALYSIS
 
 
 @pytest.mark.parametrize("change", [
@@ -359,7 +367,7 @@ def test_parse_trend_accepts_the_strict_schema():
     {"keyword": "one two three four five six"}, {"keyword_fr": ""}, {"keyword_fr": "un deux trois quatre cinq six"}, {"demand_signal": "**fort**"}, {"risks": "```code```"},
 ])
 def test_parse_trend_rejects_invalid_answers(change, capsys):
-    assert parse_trend(json.dumps({**ANALYSIS, **change})) is None
+    assert parse_trend(json.dumps({**ANALYSIS_RAW, **change})) is None
     assert parse_trend(None) is None and parse_trend("pas du json") is None
 
 
@@ -369,7 +377,7 @@ def test_qualify_trend_sends_the_post_and_its_family(monkeypatch, kind, hint):
 
     def fake_call(self, provider, messages, response_format=None):
         sent.append(messages)
-        return llm_client.LLMResponse(json.dumps(ANALYSIS), provider.model, provider.name, 10, 0.0001)
+        return llm_client.LLMResponse(json.dumps(ANALYSIS_RAW), provider.model, provider.name, 10, 0.0001)
     monkeypatch.setattr(LLMClient, "_call_openai_compatible", fake_call)
     client = LLMClient()
     assert client.qualify_trend("TITRE: x", kind) == ANALYSIS
