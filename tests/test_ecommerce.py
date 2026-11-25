@@ -260,6 +260,12 @@ def _post(post_id="tiktok:1", days_old=1, caption="cool gadget", comments=("link
     (["need this", "amazon?"], 2),
     (["links please", "prices?"], 2),       # pluriels
     (["linkedin post", "wanted"], 0),       # pas des signaux
+    (["how much??", "ORDERED mine"], 2),     # formulations d'acheteurs TikTok
+    (["worth it?", "I need it"], 2),
+    (["what shop", "which store"], 2),
+    (["drop the link pls"], 1),             # « drop the link » compte une fois, pas aussi « link »
+    (["got mine yesterday"], 1),
+    (["shopping haul", "storefront", "needle", "storage"], 0),  # mots entiers seulement
     ([], 0),
 ])
 def test_buy_signals_are_counted_case_insensitive_in_comments(comments, expected):
@@ -273,7 +279,7 @@ def test_caption_signals_written_by_the_creator_do_not_count():
     assert ecommerce.prefilter([_post("tiktok:real", caption="Link in bio")], now=NOW)[0]["buy_signals"] == 2
 
 
-def test_prefilter_keeps_only_new_recent_posts_with_two_signals(capsys):
+def test_prefilter_keeps_only_new_recent_posts_with_one_signal(capsys):
     database.init_database()
     database.mark_seen("tiktok:seen", "ecommerce_analysed")
     database.insert_product(_product("tiktok:stored"))
@@ -287,18 +293,30 @@ def test_prefilter_keeps_only_new_recent_posts_with_two_signals(capsys):
         _post("tiktok:compil", caption="20 Amazon finds you need"),
     ]
     kept = ecommerce.prefilter(posts, now=NOW)
-    assert [p["id"] for p in kept] == ["tiktok:ok"]
-    assert kept[0]["buy_signals"] == 2
+    assert [p["id"] for p in kept] == ["tiktok:ok", "tiktok:one"]
+    assert [p["buy_signals"] for p in kept] == [2, 1]
     out = capsys.readouterr().out
     assert "déjà vues: 3" in out and "plus de 7 jours: 1" in out and "compilations: 1" in out
-    assert "moins de 2 signaux d'achat en commentaires: 2" in out
+    assert "moins de 1 signal(aux) d'achat en commentaires: 1" in out
+
+
+def test_min_buy_signals_is_configurable(monkeypatch, capsys):
+    database.init_database()
+    monkeypatch.setattr(config, "ECOMMERCE_MIN_BUY_SIGNALS", 2)
+    kept = ecommerce.prefilter([_post("tiktok:two"), _post("tiktok:one", comments=("link?",))], now=NOW)
+    assert [p["id"] for p in kept] == ["tiktok:two"]
+    assert "moins de 2 signal(aux) d'achat en commentaires: 1" in capsys.readouterr().out
+    assert _config_value("ECOMMERCE_MIN_BUY_SIGNALS") == "1"
+    assert _config_value("ECOMMERCE_MIN_BUY_SIGNALS", ECOMMERCE_MIN_BUY_SIGNALS="3") == "3"
 
 
 def test_prefilter_settings():
-    assert config.ECOMMERCE_MIN_SIGNALS == 2 and config.ECOMMERCE_MAX_AGE_DAYS == 7
+    assert config.ECOMMERCE_MIN_BUY_SIGNALS == 1 and config.ECOMMERCE_MAX_AGE_DAYS == 7
     assert config.ECOMMERCE_MAX_COMMENTS == 5 and config.ECOMMERCE_MAX_CHARGE_USD == 0.50
     assert set(config.ECOMMERCE_BUY_SIGNALS) == {"link", "where to buy", "buy", "price", "amazon", "lien",
-                                                 "acheter", "prix", "need this", "want"}
+                                                 "acheter", "prix", "need this", "want", "how much",
+                                                 "ordered", "worth it", "need", "shop", "store",
+                                                 "drop the link", "got mine"}
 
 
 def test_llm_text_has_caption_and_comments_but_is_capped():

@@ -165,13 +165,19 @@ TIKTOK_EVENT_PRICES = {"actor-start": 0.001, "result": 0.0037, "filter-applied":
 APIFY_ECOM_MIN_COST_USD = 0.50
 ECOMMERCE_MAX_CHARGE_USD = float(os.getenv("APIFY_ECOM_MAX_COST_USD") or "0.50")
 ECOMMERCE_TIMEOUT_SECS = int(os.getenv("ECOMMERCE_TIMEOUT_SECS") or "300")
-ECOMMERCE_MIN_SIGNALS = 2            # occurrences de signaux d'achat exigées avant tout appel IA
+# Occurrences de signaux d'achat exigées dans les commentaires avant tout appel IA. 1 par
+# défaut: avec 5 commentaires par vidéo, en exiger 2 écartait 22 vidéos récentes sur 36
+# (run du 2026-11-25).
+ECOMMERCE_MIN_BUY_SIGNALS = int(os.getenv("ECOMMERCE_MIN_BUY_SIGNALS") or "1")
 ECOMMERCE_ALERT_SCORE = int(os.getenv("ECOMMERCE_ALERT_SCORE") or "7")  # fiche Telegram si score >= 7
 # Signaux d'achat cherchés dans les COMMENTAIRES seulement (insensible à la casse): la légende
 # est écrite par le créateur (« link in bio », « prices », « storefront »), ce n'est pas une
 # preuve de demande. Les réponses du créateur dans ses propres commentaires sont écartées.
 ECOMMERCE_BUY_SIGNALS = ["where to buy", "need this", "link", "buy", "price", "amazon",
-                         "lien", "acheter", "prix", "want"]
+                         "lien", "acheter", "prix", "want",
+                         # formulations courantes des acheteurs TikTok
+                         "how much", "ordered", "worth it", "need", "shop", "store",
+                         "drop the link", "got mine"]
 # Compilations multi-produits d'influenceurs, écartées avant tout appel IA (run du
 # 2026-11-24: 7 vidéos notées 2-3/10 sur 8 étaient de ce type). Légende contenant:
 # - un nombre >= 3 suivi d'au plus 3 mots puis finds / must-haves / products / gadgets...

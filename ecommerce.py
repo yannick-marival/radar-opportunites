@@ -10,7 +10,9 @@ Pipeline e-commerce: détection de produits viraux sur TikTok (radar.py --ecomme
 2. Pré-filtre Python, AVANT tout appel IA (gratuit):
    - déjà vu ou déjà stocké dans leads.db -> ignoré;
    - vidéo de plus de 7 jours -> ignorée;
-   - moins de 2 occurrences de signaux d'achat (légende + commentaires) -> ignorée.
+   - compilation multi-produits (légende) -> ignorée;
+   - moins de config.ECOMMERCE_MIN_BUY_SIGNALS (défaut 1) signal d'achat dans les
+     commentaires (jamais la légende, écrite par le créateur) -> ignorée.
    Score de vélocité: les vidéos de moins de 72 h, entre 2 000 et 50 000 likes, à plus de
    1,5 % de commentaires par like (sans commentaire compté: plus de 15 % de partages par
    like, sinon au moins 1 000 vues par heure) sont des tendances naissantes (avant
@@ -307,7 +309,8 @@ def compilation_reason(caption: str) -> Optional[str]:
 
 def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> List[Dict[str, Any]]:
     """Garde seulement les vidéos jamais vues, de moins de 7 jours, qui ne sont pas des
-    compilations multi-produits et ont au moins 2 signaux d'achat dans leurs commentaires.
+    compilations multi-produits et ont au moins config.ECOMMERCE_MIN_BUY_SIGNALS signal(s)
+    d'achat dans leurs commentaires.
     Aucun appel IA ici."""
     now = now or datetime.now(timezone.utc)
     oldest = now - timedelta(days=config.ECOMMERCE_MAX_AGE_DAYS)
@@ -324,7 +327,7 @@ def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> Li
             counts["compilation"] += 1
             continue
         signals = count_buy_signals(post["comments"])
-        if signals < config.ECOMMERCE_MIN_SIGNALS:
+        if signals < config.ECOMMERCE_MIN_BUY_SIGNALS:
             counts["signaux"] += 1
             continue
         kept.append({**post, **velocity(post, now), "buy_signals": signals})
@@ -334,7 +337,7 @@ def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> Li
     print(f"  🧹 Pré-filtre: {len(kept)} retenue(s) sur {len(posts)} — déjà vues: {counts['vu']}, "
           f"plus de {config.ECOMMERCE_MAX_AGE_DAYS} jours: {counts['ancien']}, "
           f"compilations: {counts['compilation']}, "
-          f"moins de {config.ECOMMERCE_MIN_SIGNALS} signaux d'achat en commentaires: {counts['signaux']}")
+          f"moins de {config.ECOMMERCE_MIN_BUY_SIGNALS} signal(aux) d'achat en commentaires: {counts['signaux']}")
     print(f"  🚀 Vélocité: {emerging} tendance(s) naissante(s) (< {config.ECOMMERCE_EMERGING_MAX_AGE_HOURS} h, "
           f"{config.ECOMMERCE_EMERGING_MIN_LIKES}-{config.ECOMMERCE_EMERGING_MAX_LIKES} likes, "
           f"> {config.ECOMMERCE_EMERGING_MIN_COMMENT_RATIO:.1%} de commentaires par like, sinon "
