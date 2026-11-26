@@ -265,6 +265,23 @@ TRENDS_GNEWS_QUERIES = _csv(os.getenv("TRENDS_GNEWS_QUERIES")
 TRENDS_GTRENDS_URL = "https://trends.google.com/trending/rss"
 TRENDS_GTRENDS_GEOS = [g.upper() for g in _csv(os.getenv("TRENDS_GTRENDS_GEOS") or "CH,US")]
 TRENDS_GTRENDS_NEWS = 3                  # titres d'actualité liés transmis au LLM
+# Garde-fous en code après la qualification IA (guardrails.py). Marques et licences
+# protégées: fiche plafonnée à 6/10 (jamais envoyée) et risque ajouté. Liste remplaçable
+# par PROTECTED_BRANDS (virgules).
+PROTECTED_BRANDS = _csv(os.getenv("PROTECTED_BRANDS") or (
+    "Disney,Marvel,Spider-Man,Pixar,Star Wars,DC Comics,Batman,Superman,Harry Potter,Warner Bros,"
+    "Nintendo,Pokémon,Super Mario,Zelda,Sony,PlayStation,Xbox,Apple,iPhone,AirPods,iPad,Samsung,"
+    "Lego,Barbie,Mattel,Hasbro,Hello Kitty,Sanrio,Minecraft,Fortnite,Roblox,GTA,Grand Theft Auto,"
+    "Rockstar Games,Call of Duty,Nike,Adidas,Gucci,Louis Vuitton,Chanel,Rolex,Dyson,Labubu,Pop Mart,"
+    "Funko,NFL,NBA,FIFA"))
+GUARD_BRAND_MAX_SCORE = 6
+GUARD_PERSON_MAX_SCORE = 6               # sujet Google Trends = nom de personne sans sortie produit
+GUARD_COMMERCIAL_EVENTS = ["black friday", "cyber monday", "prime day", "singles day", "christmas",
+                           "noël", "weihnachten", "halloween", "valentine", "saint valentin",
+                           "mother's day", "father's day", "fête des mères", "fête des pères",
+                           "back to school", "rentrée", "soldes"]
+IMPULSE_PRICE_MAX_USD = float(os.getenv("IMPULSE_PRICE_MAX_USD") or "150")  # avertissement au-delà
+IMPULSE_PRICE_RANGE_USD = "15-80 $"      # zone d'achat impulsif TikTok (texte de l'avertissement)
 TRENDS_RSS_MAX_PER_SOURCE = int(os.getenv("TRENDS_RSS_MAX_PER_SOURCE") or "3")  # par flux (et par pays)
 TRENDS_RSS_MAX_BYTES = 2_000_000         # flux plus gros refusé
 

@@ -66,6 +66,7 @@ import affiliate_matcher
 import config
 import database
 import ecommerce_telegram
+import guardrails
 import launchpad
 import price_probe
 import scrapers
@@ -536,6 +537,9 @@ def format_trend_message(trend: Dict[str, Any], affiliate: Optional[Dict[str, An
         f"🔑 <code>{e(trend['keyword'])}</code> · <code>{e(trend['keyword_fr'])}</code>",
         f"⚠️ {e(trend['risks'])}",
     ]
+    warning = guardrails.price_warning(trend)
+    if warning:
+        lines.append(e(warning))
     kit = ecommerce_telegram.monetization_section(trend, with_type=False)
     if kit:
         lines += ["", kit]
@@ -661,6 +665,9 @@ def _trends_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, int]
         if analysis is None:
             continue  # échec (fail closed): pas marqué vu, réessayé au prochain passage
         stats["analysed"] += 1
+        guardrails.check_brand(analysis, ["name", "keyword", "keyword_fr"])
+        if post["source"] == GOOGLE_TRENDS:
+            guardrails.check_person_topic(analysis, post["title"], post["text"])
         arbitrage = probe.check(analysis["keyword"], analysis["keyword_fr"])
         trend = {**analysis, "external_id": post["id"], "source": post["source"], "community": post["community"],
                  "kind": post["kind"], "url": post["url"], "title": post["title"][:300], "points": post["points"],

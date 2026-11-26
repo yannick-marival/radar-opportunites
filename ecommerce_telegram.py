@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional
 import affiliate_matcher
 import config
 import database
+import guardrails
 import launchpad
 
 TELEGRAM_BASE = "https://api.telegram.org/bot{token}/{method}"
@@ -172,6 +173,7 @@ def format_product_message(product: Dict[str, Any], affiliate: Optional[Dict[str
         f"<b>Angle marketing :</b> {e('marketing_angle')}\n"
         f"<b>Accroche vidéo :</b> {e('video_hook')}\n"
         f"<b>Risques :</b> {e('risks')}\n"
+        + (f"{html.escape(guardrails.price_warning(product))}\n" if guardrails.price_warning(product) else "")
         + (f"\n{monetization_section(product)}\n" if monetization_section(product) else "")
         + (f"\n{launchpad.kit_section(launchpad.decode_paths(product.get('launch_kit')))}\n"
            if launchpad.decode_paths(product.get("launch_kit")) else "")

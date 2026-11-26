@@ -28,6 +28,7 @@ _PATTERNS = [
     ("USD", re.compile(r"(?:(?<![A-Za-z])US)?\$\s?" + _AMOUNT)),
     ("USD", re.compile(r"(?<![A-Za-z])USD\s?" + _AMOUNT)),
     ("USD", re.compile(_AMOUNT + r"\s?USD(?![A-Za-z])")),
+    ("USD", re.compile(_AMOUNT + r"\s?\$")),                       # « 800 $ » (écriture française)
 ]
 _URL_RE = re.compile(r"https?://\S+")
 _TAG_RE = re.compile(r"[#@][\w.]+")

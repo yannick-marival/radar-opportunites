@@ -132,6 +132,10 @@ Sans appel LLM supplémentaire :
 
 - **Liens de vérification en 1 clic** sur chaque fiche notée ≥ `VERIFY_LINKS_MIN_SCORE` (défaut **7**), URL encodées : **Meta Ad Library** filtrée sur la Suisse et les pubs actives (la concurrence paie-t-elle déjà des pubs ?), **Google Trends** `geo=CH` (la demande suisse) et **AliExpress** (le prix fournisseur). Fiche tendance : mot-clé français pour la Suisse, anglais pour AliExpress. Fiche produit : premier mot-clé de recherche (anglais).
 - **Prix réels constatés** (`price_probe.py`) : avant chaque analyse produit, une recherche DuckDuckGo gratuite (ddgs, moteurs de `DDG_BACKENDS`, premier qui répond) part de la légende TikTok (hashtags, mentions et liens retirés, 8 premiers mots + `price`) ou du titre de la tendance (familles « produit » seulement, jamais pour un outil logiciel). Les prix en CHF, EUR et USD visibles dans les titres et extraits des 10 premiers résultats (8 au plus, avec le site d'origine) sont ajoutés au texte envoyé au QUALIFIER, marqués **non vérifiés** (ils peuvent concerner une variante ou un autre produit), avec la consigne d'écrire « prix constaté » ou « estimation » dans `unit_economics`. Aucun résultat ou moteur en échec : l'analyse continue comme avant. Quelques secondes de plus par analyse ; `PRICE_LOOKUP=false` pour désactiver. Jamais en `--dry-run`.
+- **Garde-fous en code** (`guardrails.py`), appliqués après l'analyse IA et avant le stockage, donc avant le kit de lancement et l'envoi Telegram ; ils ne dépendent pas du LLM :
+  - **Marque ou licence protégée** (`PROTECTED_BRANDS`, défaut : Disney, Marvel, Spider-Man, Nintendo, Pokémon, Apple, iPhone, Lego, Barbie, GTA, Nike…) dans le nom ou les mots-clés d'une fiche : note plafonnée à **6/10** (jamais envoyée, pas de kit) et risque « revendeur officiel ou programme d'affiliation de la marque uniquement ». Sans casse ni accents, tirets et espaces ignorés (« Spider-Man », « spider man », « spiderman »), mot entier seulement. Une vraie affiliation officielle (ex. programme Amazon sur un produit sous licence) est donc écartée elle aussi : c'est voulu.
+  - **Sujet Google Trends qui ressemble à un nom de personne** (2 à 4 mots faits de lettres seulement, sauf événements commerciaux comme Black Friday, Cyber Monday, Noël, soldes) **sans sortie produit explicite** (release, launch, pre-order, now available, collection, merch, edition, sortie, lancement, précommande, disponible, erscheint… dans le sujet ou les titres d'actualité liés) : note plafonnée à **6/10**. C'est une heuristique : un produit au nom de deux mots peut être pris pour une personne, ce qui ne coûte qu'un plafond.
+  - **Prix estimé au-dessus de 150 $** (`IMPULSE_PRICE_MAX_USD`) en « Affiliation Rapide » : avertissement sur la fiche, les achats impulsifs TikTok se faisant surtout entre 15 et 80 $. Le prix estimé est le montant le plus élevé du texte `unit_economics` ; CHF, EUR et USD comparés tels quels (ordre de grandeur).
 
 ### Fiche de monétisation (--ecommerce et --trends)
 
@@ -226,6 +230,7 @@ radar-opportunites/
 ├── trends.py              # Tendances gratuites (--trends): Reddit OAuth, Hacker News, Product Hunt, Google News, Google Trends, Google Suggest
 ├── launchpad.py           # Kits de lancement (launches/, ignoré par git)
 ├── price_probe.py         # Prix réels constatés (DuckDuckGo) pour unit_economics
+├── guardrails.py          # Garde-fous en code: marques protégées, noms de personnes, prix > 150 $
 ├── schedule_gate.py       # Aiguillage du workflow GitHub Actions (heure de Zurich)
 ├── encrypt_db.py          # Chiffrement de leads.db pour la branche data
 ├── affiliates.example.json # Modèle de règles d'affiliation
