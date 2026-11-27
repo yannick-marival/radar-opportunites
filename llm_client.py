@@ -41,6 +41,8 @@ MODEL_PRICES_PER_M = {
     ("groq", "openai/gpt-oss-20b"): (0.075, 0.30),
     ("groq", "openai/gpt-oss-120b"): (0.15, 0.60),
     ("groq", "qwen/qwen3.8-27b"): (0.80, 4.00),
+    ("groq", "llama-3.3-70b-versatile"): (0.59, 0.79),
+    ("groq", "llama-3.1-8b-instant"): (0.05, 0.08),
     ("gemini", "gemini-2.5-flash"): (0.30, 2.50),
 }
 
@@ -508,6 +510,8 @@ NOTE DE 1 À 10 selon trois critères:
 - 4-6: preuve faible ou produit banal
 - 1-3: risque e-commerce ci-dessus, ou pas un produit physique
 Une marge nette unitaire prudente très faible ou un potentiel CH/FR nul retirent 1 point.
+GARDE-FOU MARGE: note 6 au maximum si le prix de vente estimé est inférieur à 10 $ (gadget à 1-5 $:
+commission de quelques centimes) ou si la disponibilité EU/CH n'est pas vérifiée.
 
 RÈGLES DE RÉPONSE:
 - Texte brut uniquement dans tous les champs: AUCUN Markdown (ni **gras**, ni *italique*,
@@ -529,6 +533,10 @@ RÉPONSE JSON (schéma imposé, tous les champs obligatoires):
 - risks: risques e-commerce identifiés, en français, ou « aucun »
 - opportunity_type: exactement « E-commerce Physique » (revendre le produit soi-même) ou
   « Affiliation Rapide » (le promouvoir avec un lien affilié, sans stock)
+- net_margin_chf: nombre, marge nette unitaire PRUDENTE en CHF si tu vendais le produit toi-même
+  (bas de la fourchette de unit_economics); 0 si tu ne peux pas l'estimer
+- ch_fr_market_untapped: true seulement si aucune boutique ni aucun créateur francophone ne semble
+  déjà vendre ce produit en Suisse ou en France (hypothèse prudente); false sinon ou en cas de doute
 """ + MONETIZATION_FIELDS
 
 
@@ -561,11 +569,18 @@ class ProductQualification(BaseModel):
     screen_text: str = ""
     voice_over: str = ""
     post_caption: str = ""
+    # Arbitrage Affiliation / Boutique (facultatif: 0 et false si absent ou null)
+    net_margin_chf: float = 0.0
+    ch_fr_market_untapped: bool = False
 
     @model_validator(mode="before")
     @classmethod
     def blank_nulls(cls, data):
-        return _blank_optional_nulls(data)
+        data = _blank_optional_nulls(data)
+        if isinstance(data, dict):
+            data = {k: v for k, v in data.items()
+                    if not (v is None and k in ("net_margin_chf", "ch_fr_market_untapped"))}
+        return data
 
     @model_validator(mode="after")
     def clean_fields(self):

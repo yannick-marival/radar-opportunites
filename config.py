@@ -283,6 +283,14 @@ GUARD_COMMERCIAL_EVENTS = ["black friday", "cyber monday", "prime day", "singles
                            "back to school", "rentrée", "soldes"]
 IMPULSE_PRICE_MAX_USD = float(os.getenv("IMPULSE_PRICE_MAX_USD") or "150")  # avertissement au-delà
 IMPULSE_PRICE_RANGE_USD = "15-80 $"      # zone d'achat impulsif TikTok (texte de l'avertissement)
+# Garde-fou marge (CFO): prix estimé < 10 $ (commission de quelques centimes) ou disponibilité
+# EU/CH non vérifiée -> note plafonnée à 6, sous le seuil d'envoi de 7.
+GUARD_MARGIN_MAX_SCORE = 6
+CFO_MIN_PRICE_USD = 10.0
+# « Potentiel Boutique » si marge nette prudente > 12 CHF ET marché CH/FR vierge, sinon « Affiliation rapide »
+BOUTIQUE_MIN_NET_MARGIN_CHF = 12.0
+# Suivi UTM ajouté au lien vitrine Beacons des fiches (utm_campaign = radar-<id de la fiche>)
+STOREFRONT_UTM = {"utm_source": "tiktok", "utm_medium": "video"}
 # Pack de publication des fiches Telegram (lot 6). Vitrine quand affiliates.json est
 # absent (GitHub Actions) ou qu'aucune règle ne correspond.
 DEFAULT_STOREFRONT_URL = os.getenv("DEFAULT_STOREFRONT_URL") or "https://beacons.ai/yanpolak"

@@ -17,6 +17,12 @@ ces règles ne dépendent pas de lui.
    CHF, EUR et USD comparés tels quels: ordre de grandeur seulement.
 4. Disponibilité « US uniquement » (précommande, édition limitée ou vente réservée aux
    États-Unis, non affiliable en Europe): note plafonnée à config.GUARD_US_ONLY_MAX_SCORE (6).
+5. Marge (CFO), fiches e-commerce: prix estimé < config.CFO_MIN_PRICE_USD (10 $, gadget dont la
+   commission fait quelques centimes) ou disponibilité EU/CH non vérifiée (ni « Achetable EU/CH »
+   ni « US uniquement », déjà plafonnée par la règle 4): note plafonnée à config.GUARD_MARGIN_MAX_SCORE (6).
+6. Modèle d'affaires: « Potentiel Boutique » si la marge nette prudente (net_margin_chf) dépasse
+   config.BOUTIQUE_MIN_NET_MARGIN_CHF (12 CHF) ET que le marché CH/FR est vierge, sinon
+   « Affiliation rapide ». Affiché sur la fiche, ne change pas la note.
 
 risk_line() fusionne tout en UNE ligne pour la fiche: « ✅ Risques : Aucun blocage… »
 seulement si rien ne bloque ET que le produit est déclaré achetable en Europe/Suisse.
@@ -32,6 +38,9 @@ TYPE_AFFILIATION = "Affiliation Rapide"
 AVAILABLE_EU = "Achetable EU/CH"
 US_ONLY = "US uniquement"
 US_ONLY_REASON = "Disponible aux États-Unis uniquement (précommande ou édition limitée non affiliable en Europe)"
+UNVERIFIED_EU = "Disponibilité EU/CH non vérifiée"
+BUSINESS_BOUTIQUE = "🏪 Potentiel Boutique"
+BUSINESS_AFFILIATION = "⚡ Affiliation rapide"
 NO_BLOCKER = "✅ Risques : Aucun blocage (achetable EU/CH, sans marque protégée)"
 _NO_RISK = ("", "aucun", "none", "aucun risque")
 
@@ -125,6 +134,35 @@ def check_availability(analysis: Dict[str, Any]) -> bool:
     return True
 
 
+def check_margin(analysis: Dict[str, Any]) -> bool:
+    """Règle 5. True si au moins un plafond s'applique (même si la note était déjà basse)."""
+    capped = False
+    price = estimated_price(str(analysis.get("unit_economics") or ""))
+    if price is not None and price < config.CFO_MIN_PRICE_USD:
+        _cap(analysis, config.GUARD_MARGIN_MAX_SCORE,
+             f"Prix estimé ≈ {price:.2f} $, sous {config.CFO_MIN_PRICE_USD:.0f} $: commission ou marge trop faible")
+        capped = True
+    if analysis.get("availability_eu") not in (AVAILABLE_EU, US_ONLY):
+        _cap(analysis, config.GUARD_MARGIN_MAX_SCORE, UNVERIFIED_EU)
+        capped = True
+    return capped
+
+
+def _margin(value: Any) -> float:
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def business_model(analysis: Dict[str, Any]) -> str:
+    """Règle 6: libellé « Potentiel Boutique » ou « Affiliation rapide », avec la raison."""
+    margin = _margin(analysis.get("net_margin_chf"))
+    if margin > config.BOUTIQUE_MIN_NET_MARGIN_CHF and analysis.get("ch_fr_market_untapped") is True:
+        return f"{BUSINESS_BOUTIQUE} (marge nette ≈ {margin:.0f} CHF, marché CH/FR vierge)"
+    return BUSINESS_AFFILIATION
+
+
 def estimated_price(unit_economics: str) -> Optional[float]:
     """Montant le plus élevé (CHF, EUR ou USD) du texte unit_economics, ou None."""
     prices = price_probe.extract_prices(unit_economics or "")
@@ -162,6 +200,6 @@ def risk_line(item: Dict[str, Any], brand_fields: Iterable[str]) -> str:
     availability = item.get("availability_eu")
     if availability == US_ONLY and "États-Unis uniquement" not in risks:
         blockers.append("disponible aux États-Unis uniquement")
-    elif availability != AVAILABLE_EU and availability != US_ONLY:
+    elif availability != AVAILABLE_EU and availability != US_ONLY and UNVERIFIED_EU.lower() not in risks.lower():
         blockers.append("disponibilité EU/CH non vérifiée")
     return "⚠️ Risques : " + " · ".join(blockers) if blockers else NO_BLOCKER

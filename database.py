@@ -182,7 +182,8 @@ def init_database():
                        "likes INTEGER", "comment_count INTEGER", "comment_ratio REAL",
                        "emerging INTEGER NOT NULL DEFAULT 0",
                        "feedback TEXT", "feedback_at DATETIME", *MONETIZATION_COLUMNS, LAUNCH_COLUMN,
-                       *PACK_COLUMNS):
+                       *PACK_COLUMNS, "confidence TEXT NOT NULL DEFAULT ''", "business_model TEXT NOT NULL DEFAULT ''",
+                       "published_at DATETIME"):
             try:
                 conn.execute(f"ALTER TABLE ecommerce_products ADD COLUMN {column}")
             except sqlite3.OperationalError:
@@ -481,9 +482,9 @@ def insert_product(product: Dict[str, Any]) -> Optional[int]:
                 demand_proof, margin_potential, marketing_angle, search_keywords, video_hook, risks,
                 category, likes, comment_count, comment_ratio, emerging,
                 opportunity_type, unit_economics, arbitrage_ch_fr, monetization_action_plan,
-                script_hook, script_demo, script_cta, {pack}
+                script_hook, script_demo, script_cta, confidence, business_model, {pack}
             ) VALUES ({marks})
-        """.format(pack=", ".join(PACK_KEYS), marks=", ".join(["?"] * (25 + len(PACK_KEYS)))), (
+        """.format(pack=", ".join(PACK_KEYS), marks=", ".join(["?"] * (27 + len(PACK_KEYS)))), (
             product["external_id"], product["platform"], product["url"], product["caption"],
             product["buy_signals"], product["score"], product["product_name"], product["demand_proof"],
             product["margin_potential"], product["marketing_angle"],
@@ -491,6 +492,7 @@ def insert_product(product: Dict[str, Any]) -> Optional[int]:
             product["risks"], product.get("category") or "", product.get("likes"),
             product.get("comment_count"), product.get("comment_ratio"), int(bool(product.get("emerging"))),
             *(product.get(key) or "" for key in MONETIZATION_KEYS),
+            product.get("confidence") or "", product.get("business_model") or "",
             *(product.get(key) or "" for key in PACK_KEYS),
         ))
         conn.commit()
@@ -533,6 +535,17 @@ def set_product_feedback(product_id: int, verdict: str) -> bool:
         cursor = conn.execute(
             "UPDATE ecommerce_products SET feedback = ?, feedback_at = datetime('now') WHERE id = ?",
             (verdict, product_id))
+        conn.commit()
+        return cursor.rowcount == 1
+
+
+def mark_product_published(product_id: int) -> bool:
+    """Bouton Telegram « 📤 Publié »: la fiche a vraiment été publiée (mesure de
+    conversion). Le premier clic fait foi. False si le produit est absent."""
+    with get_db() as conn:
+        cursor = conn.execute(
+            "UPDATE ecommerce_products SET published_at = COALESCE(published_at, datetime('now')) WHERE id = ?",
+            (product_id,))
         conn.commit()
         return cursor.rowcount == 1
 

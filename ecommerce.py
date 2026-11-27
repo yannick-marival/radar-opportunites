@@ -45,6 +45,7 @@ import guardrails
 import launchpad
 import price_probe
 import scrapers
+import viral_object_detector
 from llm_client import LLMClient, UnpricedModelError
 
 MAX_LLM_CHARS = 2500
@@ -168,6 +169,7 @@ def normalize_video(video: Dict[str, Any], comments: List[str]) -> Optional[Dict
         "likes": _count(video.get("diggCount")),
         "comment_count": _count(video.get("commentCount")),
         "shares": _count(video.get("shareCount")),
+        "saves": _count(video.get("collectCount")),
     }
 
 
@@ -369,6 +371,24 @@ def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> Li
     return kept
 
 
+def viral_presort(posts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Pré-tri mathématique (viral_object_detector) des vidéos du pré-filtre, avant tout
+    appel au QUALIFIER: une vidéo écartée ici ne coûte aucun token. Ajoute à chaque vidéo
+    gardée « confidence » (Élevée / Moyenne) et « math_score » (sur 10)."""
+    kept, reasons = [], {}
+    for post in posts:
+        result = viral_object_detector.detect_viral_object_bulletproof(
+            viral_object_detector.metrics_from_post(post, post.get("age_hours")))
+        if result.is_candidate:
+            kept.append({**post, "confidence": result.confidence, "math_score": result.math_score})
+        else:
+            key = result.reason.split(" (")[0].split(":")[0]
+            reasons[key] = reasons.get(key, 0) + 1
+    detail = ", ".join(f"{reason}: {count}" for reason, count in reasons.items())
+    print(f"  🎯 Pré-tri viral: {len(kept)} gardée(s) sur {len(posts)}" + (f" — écartées: {detail}" if detail else ""))
+    return kept
+
+
 def llm_text(post: Dict[str, Any]) -> str:
     comments = "\n".join(f"- {c}" for c in post["comments"] if c) or "(aucun commentaire)"
     return scrapers.truncate_text(f"LÉGENDE:\n{post['caption'] or '(vide)'}\n\nCOMMENTAIRES:\n{comments}",
@@ -446,7 +466,7 @@ def _ecommerce_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, i
         print(f"  🧠 {len(rejected)} produit(s) rejeté(s) montré(s) au QUALIFIER comme exemples négatifs")
 
     posts = demo_posts() if dry_run else collect_tiktok()
-    candidates = prefilter(posts)
+    candidates = viral_presort(prefilter(posts))
     stats.update(collected=len(posts), candidates=len(candidates))
 
     affiliates = affiliate_matcher.load_affiliates()
@@ -467,12 +487,17 @@ def _ecommerce_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, i
         if analysis is None:
             continue  # échec (fail closed): pas marqué vu, réessayé au prochain passage
         stats["analysed"] += 1
+        # Marge d'abord: chaque garde-fou ajoute sa raison en tête des risques, la marque
+        # protégée ou « US uniquement » restent donc affichées en premier.
+        guardrails.check_margin(analysis)
         guardrails.check_brand(analysis, ecommerce_telegram.PRODUCT_BRAND_FIELDS)
         guardrails.check_availability(analysis)
+        analysis["business_model"] = guardrails.business_model(analysis)
         product = {**analysis, "external_id": post["id"], "platform": post["platform"], "url": post["url"],
                    "caption": post["caption"][:1500], "buy_signals": post["buy_signals"],
                    "likes": post["likes"], "comment_count": post["comment_count"],
-                   "comment_ratio": post["comment_ratio"], "emerging": post["emerging"]}
+                   "comment_ratio": post["comment_ratio"], "emerging": post["emerging"],
+                   "confidence": post.get("confidence") or ""}
         if database.insert_product(product):
             stats["stored"] += 1
             affiliate = affiliate_matcher.match_affiliate(product, affiliates) if affiliates else None

@@ -54,6 +54,10 @@ def collect(conn, now: Optional[datetime] = None) -> Dict[str, Any]:
         SELECT name, score, url, 'Tendance ' || source AS source, created_at
         FROM trends WHERE created_at >= ? AND score >= ?
     """, (since, min_score))
+    conversion = _rows(conn, """
+        SELECT COUNT(*) AS sent, COALESCE(SUM(published_at IS NOT NULL), 0) AS published
+        FROM ecommerce_products WHERE notified_at >= ?
+    """, (since,))
     best = sorted(opportunities + products + trends, key=lambda o: o["created_at"] or "", reverse=True)
     best.sort(key=lambda o: o["score"], reverse=True)
     apify = sum(m["apify"] for m in by_mode)
@@ -63,7 +67,9 @@ def collect(conn, now: Optional[datetime] = None) -> Dict[str, Any]:
     return {"since": since, "until": now.strftime("%Y-%m-%d %H:%M:%S"), "by_mode": by_mode,
             "apify": apify, "llm": llm, "total": total, "runs": sum(m["runs"] for m in by_mode),
             "count": count, "cost_per_opportunity": total / count if count else None,
-            "top": best[:3], "min_score": min_score}
+            "top": best[:3], "min_score": min_score,
+            "cards_sent": conversion[0]["sent"] if conversion else 0,
+            "cards_published": conversion[0]["published"] if conversion else 0}
 
 
 def _title(text: str) -> str:
@@ -92,6 +98,12 @@ def format_report(data: Dict[str, Any]) -> str:
                      f"<b>{data['cost_per_opportunity']:.4f} $</b>")
     else:
         lines.append(f"🎯 Aucune opportunité ≥ {data['min_score']}/10 cette semaine")
+    sent, published = data.get("cards_sent", 0), data.get("cards_published", 0)
+    if sent:
+        lines.append(f"📤 Conversion: <b>{published}</b> fiche(s) publiée(s) sur {sent} envoyée(s) "
+                     f"({published / sent:.0%})")
+    else:
+        lines.append("📤 Conversion: aucune fiche e-commerce envoyée cette semaine")
     if data["top"]:
         lines.append("🏆 <b>Top 3</b>")
         for rank, item in enumerate(data["top"], 1):

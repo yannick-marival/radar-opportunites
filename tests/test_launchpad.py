@@ -330,7 +330,7 @@ def test_ecommerce_pass_writes_the_kit(kits_on, monkeypatch):
     video = te._video("7000000000000000001")
     video["createTimeISO"] = (now - timedelta(days=1)).isoformat()
     monkeypatch.setattr(config, "APIFY_TOKEN", "apify-test-token")
-    fake = te.FakeApify(videos=[video], comments={"c7000000000000000001": [{"text": "link?"}]})
+    fake = te.FakeApify(videos=[video], comments={"c7000000000000000001": [{"text": "link?"}, {"text": "price?"}]})
     monkeypatch.setattr(ecommerce.scrapers, "ApifyClient", fake)
     monkeypatch.setattr(LLMClient, "qualify_product", lambda self, text, rejected=None:
                         {**te.ANALYSIS, "opportunity_type": TYPE_SHOP})

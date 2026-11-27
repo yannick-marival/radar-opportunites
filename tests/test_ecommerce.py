@@ -52,6 +52,8 @@ ANALYSIS = {**ANALYSIS, **PACK}
 ANALYSIS_RAW = {**ANALYSIS, "ready_to_post_script": SCRIPT}
 ANALYSIS = {**ANALYSIS, "script_hook": SCRIPT["hook"], "script_demo": SCRIPT["demonstration"],
             "script_cta": SCRIPT["cta"]}
+# Champs facultatifs de l'arbitrage Affiliation / Boutique, à leur valeur par défaut
+PARSED = {**ANALYSIS, "net_margin_chf": 0.0, "ch_fr_market_untapped": False}
 
 
 def _video(video_id, days_old=1, text="Magnetic cable organizer #tiktokmademebuyit", **extra):
@@ -357,7 +359,7 @@ def test_product_prompt_scores_demand_value_and_risks():
 
 
 def test_product_schema_is_strict():
-    assert parse_product(json.dumps(ANALYSIS_RAW)) == ANALYSIS
+    assert parse_product(json.dumps(ANALYSIS_RAW)) == PARSED
     assert parse_product(json.dumps({**ANALYSIS_RAW, "score": "9"})) is None
     assert parse_product(json.dumps({**ANALYSIS_RAW, "search_keywords": ["a", "b"]})) is None
     assert parse_product(json.dumps({**ANALYSIS_RAW, "search_keywords": ["a", "b", " "]})) is None
@@ -384,7 +386,7 @@ def test_markdown_answer_gets_one_retry_on_gpt_oss_120b(monkeypatch):
         return LLMResponse(answers[len(calls) - 1], "m", "groq", 0, 0.0)
 
     monkeypatch.setattr(LLMClient, "_call_openai_compatible", fake_openai)
-    assert LLMClient().qualify_product("LÉGENDE: x") == ANALYSIS
+    assert LLMClient().qualify_product("LÉGENDE: x") == PARSED
     assert calls == [("openai/gpt-oss-120b", {"type": "json_object"})] * 2
 
 
@@ -639,14 +641,16 @@ AFFILIATE = {"url": "https://beacons.ai/moi#bureau", "label": "Bureau & Tech", "
 def test_card_shows_the_matched_storefront_in_the_video_pack():
     message = ecommerce_telegram.format_product_message(_product(), AFFILIATE)
     assert ('🔗 <b>Vitrine (Bureau &amp; Tech) :</b> '
-            '<a href="https://beacons.ai/moi#bureau">https://beacons.ai/moi#bureau</a>') in message
+            '<a href="https://beacons.ai/moi?utm_source=tiktok&amp;utm_medium=video&amp;utm_campaign=radar#bureau">'
+            'https://beacons.ai/moi#bureau</a>') in message
     assert "test-vitrine" not in message
     assert message.index("PACK VIDÉO") < message.index("Vitrine (Bureau") < message.index("Vérifier en 1 clic")
 
 
 def test_card_without_affiliate_uses_the_default_storefront():
     message = ecommerce_telegram.format_product_message(_product())
-    assert ('🔗 <b>Vitrine :</b> <a href="https://beacons.ai/test-vitrine">https://beacons.ai/test-vitrine</a>'
+    assert ('🔗 <b>Vitrine :</b> <a href="https://beacons.ai/test-vitrine?utm_source=tiktok&amp;utm_medium=video'
+            '&amp;utm_campaign=radar">https://beacons.ai/test-vitrine</a>'
             in message)
     assert "aliexpress.com/wholesale" in message
 
@@ -675,7 +679,8 @@ def test_notifications_use_affiliates_json_and_carry_feedback_buttons(tmp_path, 
     assert "https://mine.io/c" in body["text"] and "Câbles" in body["text"]
     assert body["reply_markup"] == {"inline_keyboard": [[
         {"text": "✅ Pépite", "callback_data": f"fb:approved:{product_id}"},
-        {"text": "❌ Rejeter", "callback_data": f"fb:rejected:{product_id}"}]]}
+        {"text": "❌ Rejeter", "callback_data": f"fb:rejected:{product_id}"},
+        {"text": "📤 Publié", "callback_data": f"fb:published:{product_id}"}]]}
 
 
 def test_notifications_without_any_affiliate_file_still_send(monkeypatch, tmp_path, telegram):
@@ -697,7 +702,7 @@ def test_test_telegram_shows_the_demo_affiliate_block_and_buttons(telegram, isol
     assert "✅ Risques : Aucun blocage" in body["text"]
     assert "🚀 <b>Tendance naissante :</b> 8000 likes, 240 commentaires" in body["text"]
     assert [b["callback_data"] for b in body["reply_markup"]["inline_keyboard"][0]] == \
-        ["fb:approved:demo", "fb:rejected:demo"]
+        ["fb:approved:demo", "fb:rejected:demo", "fb:published:demo"]
     assert not os.path.exists(isolated)
 
 
@@ -1205,7 +1210,7 @@ def _one_video_run(apify, **run):
     now = datetime.now(timezone.utc)
     video = _video("7000000000000000001")
     video["createTimeISO"] = (now - timedelta(days=1)).isoformat()
-    return apify(videos=[video], comments={"c7000000000000000001": [{"text": "link?"}]},
+    return apify(videos=[video], comments={"c7000000000000000001": [{"text": "link?"}, {"text": "price?"}]},
                  run={"status": "SUCCEEDED", "defaultDatasetId": "videos-ds", **run})
 
 

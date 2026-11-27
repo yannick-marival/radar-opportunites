@@ -76,7 +76,7 @@ def test_cap_stops_calls_once_reached(monkeypatch):
     assert len(calls) == 2
 
 
-@pytest.mark.parametrize("value", ["groq:llama-3.1-8b-instant", "openai:gpt-4o", "gemini:gemini-9", "groq"])
+@pytest.mark.parametrize("value", ["groq:mixtral-8x7b-32768", "openai:gpt-4o", "gemini:gemini-9", "groq"])
 def test_unpriced_model_refused_at_startup(monkeypatch, value):
     monkeypatch.setenv("FILTER_PROVIDERS", value)
     with pytest.raises(UnpricedModelError):

@@ -37,7 +37,8 @@ TELEGRAM_API = TELEGRAM_BASE.replace("{method}", "sendMessage")
 TIMEOUT_SECS = 15
 AUDIO_TIMEOUT_SECS = 60
 FEEDBACK_OFFSET_KEY = "telegram_feedback_offset"
-FEEDBACK_BUTTONS = (("✅ Pépite", "approved"), ("❌ Rejeter", "rejected"))
+FEEDBACK_BUTTONS = (("✅ Pépite", "approved"), ("❌ Rejeter", "rejected"), ("📤 Publié", "published"))
+PUBLISHED = "published"  # pas un verdict: fiche réellement publiée (mesure de conversion)
 MAX_MESSAGE = 4096
 
 # Explication des refus fréquents de l'API Telegram
@@ -122,8 +123,22 @@ def pack_section(item: Dict[str, Any], affiliate: Optional[Dict[str, Any]] = Non
             lines.append(f"{emoji} <b>{label} :</b> <code>{html.escape(text)}</code>")
     shop = affiliate_matcher.storefront(affiliate)
     label = "" if shop["default"] or shop["label"] == "Vitrine" else f" ({html.escape(shop['label'])})"
-    lines.append(f"🔗 <b>Vitrine{label} :</b> {_link(shop['url'], shop['url'])}")
+    lines.append(f"🔗 <b>Vitrine{label} :</b> {_link(with_utm(shop['url'], item.get('id')), shop['url'])}")
     return "\n".join(lines)
+
+
+def with_utm(url: str, product_id: Any = None) -> str:
+    """Paramètres UTM (config.STOREFRONT_UTM, utm_campaign radar-<id>) ajoutés à un lien
+    Beacons seulement: un lien affilié Amazon ou AliExpress reste tel quel."""
+    parts = urllib.parse.urlsplit(url)
+    host = parts.netloc.lower()
+    if not (host == "beacons.ai" or host.endswith(".beacons.ai")):
+        return url
+    campaign = f"radar-{product_id}" if str(product_id or "").isdigit() else "radar"
+    query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    keys = {k for k, _ in query}
+    query += [(k, v) for k, v in {**config.STOREFRONT_UTM, "utm_campaign": campaign}.items() if k not in keys]
+    return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
 
 
 def _link(url: str, label: str) -> str:
@@ -142,7 +157,7 @@ def velocity_line(product: Dict[str, Any]) -> str:
 
 
 def feedback_keyboard(product_id: Any) -> Dict[str, Any]:
-    """Boutons inline « ✅ Pépite » / « ❌ Rejeter » (callback_data « fb:<verdict>:<id> »)."""
+    """Boutons inline « ✅ Pépite » / « ❌ Rejeter » / « 📤 Publié » (callback_data « fb:<verdict>:<id> »)."""
     return {"inline_keyboard": [[{"text": text, "callback_data": f"fb:{verdict}:{product_id}"}
                                  for text, verdict in FEEDBACK_BUTTONS]]}
 
@@ -160,6 +175,10 @@ def format_product_message(product: Dict[str, Any], affiliate: Optional[Dict[str
     velocity = velocity_line(product).strip()
     if velocity:
         lines.append(velocity)
+    if e("confidence"):
+        lines.append(f"🎯 <b>Confiance :</b> {e('confidence')}")
+    if e("business_model"):
+        lines.append(f"💼 <b>Modèle :</b> {e('business_model')}")
     if e("availability_detail"):
         lines.append(f"🛒 <b>Disponibilité EU/CH :</b> {e('availability_detail')}")
     if e("unit_economics"):
@@ -270,7 +289,8 @@ def send_message(text: str, reply_markup: Optional[Dict[str, Any]] = None) -> bo
 def parse_feedback(data: Any) -> Optional[tuple]:
     """« fb:approved:12 » -> ("approved", 12). None pour tout autre bouton (dont la démo)."""
     parts = str(data or "").split(":")
-    if len(parts) != 3 or parts[0] != "fb" or parts[1] not in database.FEEDBACK_VALUES or not parts[2].isdigit():
+    if (len(parts) != 3 or parts[0] != "fb" or parts[1] not in (*database.FEEDBACK_VALUES, PUBLISHED)
+            or not parts[2].isdigit()):
         return None
     return parts[1], int(parts[2])
 
@@ -303,7 +323,12 @@ def poll_feedback(dry_run: bool = False) -> int:
         if str(chat) != chat_id:
             continue  # clic venu d'une autre conversation: ignoré
         parsed = parse_feedback(query.get("data"))
-        if parsed and database.set_product_feedback(parsed[1], parsed[0]):
+        if not parsed:
+            continue
+        if parsed[0] == PUBLISHED:
+            if database.mark_product_published(parsed[1]):
+                recorded += 1
+        elif database.set_product_feedback(parsed[1], parsed[0]):
             recorded += 1
     ids = [u["update_id"] for u in updates if isinstance(u.get("update_id"), int)]
     if ids:

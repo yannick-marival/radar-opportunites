@@ -54,7 +54,8 @@ def test_pack_section_is_ready_to_copy_and_escaped():
     assert "📺 <b>Texte écran :</b> <code>&lt;b&gt;Stop&lt;/b&gt; &amp; go</code>" in text
     assert f"🎙️ <b>Voix off :</b> <code>{PACK['voice_over'].replace(chr(39), '&#x27;')}</code>" in text
     assert "📝 <b>Légende :</b> <code>Légende &lt;i&gt; #pub</code>" in text
-    assert text.endswith('🔗 <b>Vitrine :</b> <a href="https://beacons.ai/test-vitrine">https://beacons.ai/test-vitrine</a>')
+    assert text.endswith('🔗 <b>Vitrine :</b> <a href="https://beacons.ai/test-vitrine?utm_source=tiktok'
+                         '&amp;utm_medium=video&amp;utm_campaign=radar">https://beacons.ai/test-vitrine</a>')
 
 
 def test_old_cards_build_the_pack_from_the_script():
@@ -85,7 +86,7 @@ def test_product_card_carries_the_pack_between_why_now_and_the_source():
     message = ecommerce_telegram.format_product_message(
         _product(), {"url": "https://beacons.ai/moi#bureau", "label": "Bureau", "demo": False})
     assert f"📺 <b>Texte écran :</b> <code>{PACK['screen_text']}</code>" in message
-    assert '🔗 <b>Vitrine (Bureau) :</b> <a href="https://beacons.ai/moi#bureau">' in message
+    assert '🔗 <b>Vitrine (Bureau) :</b> <a href="https://beacons.ai/moi?utm_source=tiktok' in message
     order = ["Pourquoi maintenant", "PACK VIDÉO", "Texte écran", "Voix off", "Légende", "Vitrine",
              "Vidéo source", "Vérifier en 1 clic", "Publier :"]
     positions = [message.index(part) for part in order]
