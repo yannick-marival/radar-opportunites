@@ -1553,7 +1553,7 @@ MUTATIONS = [
     ('schéma: tendance sans nettoyage des null', 'llm_client.py', '    def blank_nulls(cls, data):\n        return _blank_optional_nulls(data)\n\n    @model_validator(mode="after")\n    def clean_fields(self):\n        if self.opportunity_type not in TREND_TYPES:', '    def blank_nulls(cls, data):\n        return data\n\n    @model_validator(mode="after")\n    def clean_fields(self):\n        if self.opportunity_type not in TREND_TYPES:', 'tests/test_rate_limit_fallback.py'),
     ('schéma: champs en erreur non cités', 'llm_client.py', '    return ", ".join(names[:5])', '    return ""', 'tests/test_rate_limit_fallback.py'),
     ('cron: retour à l\'heure pile', 'schedule_gate.py', '"7 6 * * *": ("trends", 1)', '"0 6 * * *": ("trends", 1)', 'tests/test_schedule_gate.py'),
-    ('e-commerce: anciennes recherches par défaut', 'config.py', 'best thing i ever bought,', 'amazon finds,', 'tests/test_ecommerce.py'),
+    ('e-commerce: anciennes recherches par défaut', 'config.py', 'cool gadgets you need,', 'amazon finds,', 'tests/test_ecommerce.py'),
 
     # Pré-tri viral, garde-fou marge CFO, bouton Publié, UTM, conversion, tarifs llama
     ("pré-tri: âge max 120 h ignoré", "viral_object_detector.py", "age < 0 or age > MAX_AGE_HOURS", "age < 0", "tests/test_viral_object_detector.py"),

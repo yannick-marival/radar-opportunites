@@ -145,7 +145,7 @@ APIFY_TIKTOK_ACTOR_ID = os.getenv("APIFY_TIKTOK_ACTOR_ID") or "clockworks/tiktok
 # renvoyaient surtout des vidéos de 2022 (19 sur 20 de plus de 7 jours, run du 2026-11-24).
 ECOMMERCE_SEARCH_QUERIES = [
     q.strip() for q in (os.getenv("ECOMMERCE_SEARCH_QUERIES")
-                        or "tiktok made me buy it,best thing i ever bought,this product changed my life,worth every penny").split(",")
+                        or "tiktok made me buy it,cool gadgets you need,didnt know i needed,problem solving products").split(",")
     if q.strip()
 ]
 TIKTOK_SEARCH_DATE_FILTERS = ("ALL_TIME", "PAST_24_HOURS", "PAST_WEEK", "PAST_MONTH", "LAST_3_MONTHS",

@@ -154,8 +154,8 @@ def test_tiktok_actor_input_is_economical(apify):
     call = fake.calls[0]
     assert call["actor"] == "clockworks/tiktok-scraper" == config.APIFY_TIKTOK_ACTOR_ID
     assert call["run_input"] == {
-        "searchQueries": ["tiktok made me buy it", "best thing i ever bought", "this product changed my life",
-                          "worth every penny"],
+        "searchQueries": ["tiktok made me buy it", "cool gadgets you need", "didnt know i needed",
+                          "problem solving products"],
         "searchSection": "/video",
         "videoSearchDateFilter": "PAST_WEEK",
         "resultsPerPage": 10,
