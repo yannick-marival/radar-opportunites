@@ -33,6 +33,13 @@ def test_null_required_field_is_still_rejected(capsys):
     assert parse_trend(json.dumps({**TREND, "score": None})) is None
 
 
+def test_only_optional_fields_turn_null_into_empty_text():
+    # Un champ obligatoire à null reste null (refusé par le schéma comme « null », pas
+    # transformé en "" qui pourrait passer si le champ n'avait pas de longueur minimale).
+    assert llm_client._blank_optional_nulls({"name": None, "score": None, "exact_name": None}) == \
+        {"name": None, "score": None, "exact_name": ""}
+
+
 def test_schema_error_names_the_fields_not_their_content(capsys):
     assert parse_trend(json.dumps({**TREND, "score": "8", "keyword": None})) is None
     out = capsys.readouterr().out
