@@ -27,13 +27,13 @@ def _m(**extra):
 
 # --- Détecteur ----------------------------------------------------------------
 
-@pytest.mark.parametrize("age", [None, -1, 72.1, 500, "x", float("nan")])
+@pytest.mark.parametrize("age", [None, -1, 120.1, 500, "x", float("nan")])
 def test_freshness_lock(age):
     result = detect(_m(age_hours=age, likes=50000, top_comments=["link?", "price?"]))
     assert result.is_candidate is False and "âge" in result.reason
 
 
-@pytest.mark.parametrize("age", [0, 72])
+@pytest.mark.parametrize("age", [0, 72, 120])
 def test_freshness_bounds_are_inclusive(age):
     assert detect(_m(age_hours=age, top_comments=["link?", "price?"])).is_candidate
 
@@ -68,7 +68,8 @@ def test_bot_lock():
     (500, 124, False, False),     # 24,8 %
 ])
 def test_viral_and_early_bird_thresholds(likes, engagement, viral, early):
-    result = detect(_m(age_hours=10, likes=likes, shares=engagement, saves=0, comments_count=0))
+    # engagement en commentaires: le signal « partages » (>= 8 %) reste hors jeu
+    result = detect(_m(age_hours=10, likes=likes, shares=0, saves=0, comments_count=engagement))
     assert result.is_candidate is (viral or early)
     if viral:
         assert "virale" in result.reason and "Early-Bird" not in result.reason
@@ -76,12 +77,22 @@ def test_viral_and_early_bird_thresholds(likes, engagement, viral, early):
         assert "Early-Bird" in result.reason
 
 
-def test_curiosity_needs_two_buyer_questions_one_per_comment():
+def test_one_buyer_question_is_enough_counted_once_per_comment():
     quiet = dict(likes=10, shares=0, saves=0, comments_count=2)
-    assert detect(_m(**quiet, top_comments=["link? price? where to buy?"])).is_candidate is False
-    result = detect(_m(**quiet, top_comments=["Link please", "how much??", "so cute"]))
-    assert result.is_candidate and result.curiosity_hits == 2 and result.confidence == CONFIDENCE_MEDIUM
+    assert detect(_m(**quiet, top_comments=["so cute", "I need it"])).is_candidate is False
+    single = detect(_m(**quiet, top_comments=["link? price? where to buy?"]))
+    assert single.is_candidate and single.curiosity_hits == 1 and single.confidence == CONFIDENCE_MEDIUM
+    assert detect(_m(**quiet, top_comments=["Link please", "how much??", "so cute"])).curiosity_hits == 2
     assert detect(_m(**quiet, top_comments=["c'est quoi le lien ?", "combien ?"])).curiosity_hits == 2
+
+
+@pytest.mark.parametrize("shares, kept", [(80, True), (79, False)])
+def test_share_ratio_of_8_percent_is_a_signal(shares, kept):
+    # 100 likes/h et 7,9-8 % de propagation: ni virale ni Early-Bird, aucune question
+    result = detect(_m(likes=1000, shares=shares, saves=0, comments_count=0))
+    assert result.is_candidate is kept
+    if kept:
+        assert result.reason == "8% de partages par like"
 
 
 def test_confidence_and_score_with_marketplace_bonus():
@@ -116,19 +127,21 @@ def test_presort_runs_after_prefilter_and_before_the_llm(capsys):
     database.init_database()
     posts = [_post("tiktok:1", ["link?", "price?"]), _post("tiktok:2", ["link?"]),
              _post("tiktok:3", ["link?", "price?"], caption="Breaking news gadget"),
-             _post("tiktok:4", ["link?", "price?"], created=NOW - timedelta(days=5))]
+             _post("tiktok:4", ["link?", "price?"], created=NOW - timedelta(days=6)),
+             _post("tiktok:5", ["I need it"])]
     kept = ecommerce.viral_presort(ecommerce.prefilter(posts, now=NOW))
-    assert [p["id"] for p in kept] == ["tiktok:1"]
+    assert [p["id"] for p in kept] == ["tiktok:1", "tiktok:2"]
     assert kept[0]["confidence"] == CONFIDENCE_MEDIUM and kept[0]["math_score"] == 2.0
     out = capsys.readouterr().out
-    assert "🎯 Pré-tri viral: 1 gardée(s) sur 4" in out and "bruit" in out and "âge" in out
+    assert "🎯 Pré-tri viral: 2 gardée(s) sur 5" in out and "bruit" in out and "âge" in out
 
 
 def test_presorted_out_videos_cost_no_llm_call(monkeypatch, apify, telegram):
     from test_ecommerce import _video
     video = _video("7000000000000000001")
     video["createTimeISO"] = (datetime.now(timezone.utc) - timedelta(hours=5)).isoformat()
-    apify(videos=[video], comments={"c7000000000000000001": [{"text": "link?"}]})
+    # « need » est un signal d'achat du pré-filtre, mais pas une question d'acheteur
+    apify(videos=[video], comments={"c7000000000000000001": [{"text": "I need it"}]})
     calls = []
     monkeypatch.setattr(LLMClient, "qualify_product", lambda self, text, rejected=None: calls.append(text))
     telegram()

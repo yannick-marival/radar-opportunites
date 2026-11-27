@@ -4,15 +4,17 @@ pipeline --ecommerce APRÈS ecommerce.prefilter() et AVANT le QUALIFIER Groq: un
 écartée ici ne coûte aucun token.
 
 Règles, dans cet ordre (la première qui rejette l'emporte):
-1. Fraîcheur: 0 <= âge <= 72 h. Âge inconnu ou négatif (date dans le futur): rejet.
+1. Fraîcheur: 0 <= âge <= 120 h (5 jours). Âge inconnu ou négatif (date dans le futur): rejet.
 2. Bruit: légende d'actualité, sport, concert, prank, mème, politique, guerre...
    (NOISE_PATTERNS, mots entiers, sans casse): ce n'est pas un objet à vendre.
 3. Anti-bots: >= 50 000 vues sans aucun partage, enregistrement ni commentaire: rejet.
 4. Candidate si au moins UN signal:
    - virale: likes par heure >= 400 et propagation >= 12 %;
    - Early-Bird: 50 <= likes par heure < 400 et propagation >= 25 %;
-   - curiosité acheteuse: >= 2 commentaires qui posent une question d'achat.
+   - curiosité acheteuse: >= 1 commentaire qui pose une question d'achat;
+   - partages: partages / likes >= 8 %.
    propagation = (partages + enregistrements + commentaires) / likes.
+   Assoupli le 2026-11-27 (72 h et 2 questions: 1 vidéo gardée sur 25 sur un vrai run).
    Bonus (score seulement): marketplace citée (temu, amazon, aliexpress, shein, tiktok shop).
 
 Confiance « Élevée » si un signal de vitesse (virale ou Early-Bird) ET la curiosité
@@ -24,13 +26,14 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional
 
-MAX_AGE_HOURS = 72.0
+MAX_AGE_HOURS = 120.0
 BOT_MIN_VIEWS = 50_000
 VIRAL_MIN_LIKES_PER_HOUR = 400.0
 VIRAL_MIN_RATIO = 0.12
 EARLY_MIN_LIKES_PER_HOUR = 50.0
 EARLY_MIN_RATIO = 0.25
-MIN_CURIOSITY_HITS = 2
+MIN_CURIOSITY_HITS = 1
+MIN_SHARE_RATIO = 0.08
 
 CONFIDENCE_HIGH = "Élevée"
 CONFIDENCE_MEDIUM = "Moyenne"
@@ -139,15 +142,18 @@ def detect_viral_object_bulletproof(post: SocialPostMetrics) -> ViralObjectResul
     viral = velocity >= VIRAL_MIN_LIKES_PER_HOUR and ratio >= VIRAL_MIN_RATIO
     early = EARLY_MIN_LIKES_PER_HOUR <= velocity < VIRAL_MIN_LIKES_PER_HOUR and ratio >= EARLY_MIN_RATIO
     curious = hits >= MIN_CURIOSITY_HITS
+    share_ratio = _number(post.shares) / likes if likes else 0.0
+    shared = share_ratio >= MIN_SHARE_RATIO
     marketplace = bool(_MARKETPLACE_RE.search(" ".join([caption, *(_text(c) for c in comments)])))
-    if not (viral or early or curious):
-        return _reject("ni virale, ni Early-Bird, ni questions d'acheteurs", velocity, ratio, hits)
+    if not (viral or early or curious or shared):
+        return _reject("ni virale, ni Early-Bird, ni question d'acheteur, ni partages", velocity, ratio, hits)
 
     # Au plus 4 (vitesse) + 4 (questions) + 1 (marketplace) + 1 (propagation >= 25 %) = 10
     score = (4.0 if viral else 3.0 if early else 0.0) + min(hits, 4) + (1.0 if marketplace else 0.0)
     score += 1.0 if ratio >= EARLY_MIN_RATIO else 0.0
     signals = [s for s, on in (("virale", viral), ("Early-Bird", early),
                                 (f"{hits} question(s) d'acheteurs", curious),
+                                (f"{share_ratio:.0%} de partages par like", shared),
                                 ("marketplace citée", marketplace)) if on]
     confidence = CONFIDENCE_HIGH if (viral or early) and curious else CONFIDENCE_MEDIUM
     return ViralObjectResult(True, confidence, round(velocity, 1), round(ratio, 4), hits,
