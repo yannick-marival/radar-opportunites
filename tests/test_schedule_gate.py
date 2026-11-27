@@ -18,6 +18,7 @@ WORKFLOW = open(os.path.join(ROOT, ".github", "workflows", "radar.yml"), encodin
 WINTER_TUE = datetime(2026, 1, 13, tzinfo=timezone.utc)   # mardi, Zurich en UTC+1
 SUMMER_TUE = datetime(2026, 7, 14, tzinfo=timezone.utc)   # mardi, Zurich en UTC+2
 LOCAL_HOUR = {"trends": 7, "ecommerce": 8, "weekly-report": 19}
+LOCAL_MINUTE = {"trends": 7, "ecommerce": 13, "weekly-report": 7}
 LOCAL_DAYS = {"trends": set(range(7)), "ecommerce": {1, 4}, "weekly-report": {6}}  # lundi = 0
 
 
@@ -28,30 +29,30 @@ def at(day, hour, minute=0):
 # --- Aiguillage --------------------------------------------------------------
 
 def test_winter_keeps_cet_entry_and_skips_cest_entry():
-    assert schedule_gate.resolve("schedule", "0 6 * * *", "", at(WINTER_TUE, 6))[0] == "trends"
-    assert schedule_gate.resolve("schedule", "0 5 * * *", "", at(WINTER_TUE, 5))[0] == ""
+    assert schedule_gate.resolve("schedule", "7 6 * * *", "", at(WINTER_TUE, 6))[0] == "trends"
+    assert schedule_gate.resolve("schedule", "7 5 * * *", "", at(WINTER_TUE, 5))[0] == ""
 
 
 def test_summer_keeps_cest_entry_and_skips_cet_entry():
-    assert schedule_gate.resolve("schedule", "0 5 * * *", "", at(SUMMER_TUE, 5))[0] == "trends"
-    assert schedule_gate.resolve("schedule", "0 6 * * *", "", at(SUMMER_TUE, 6))[0] == ""
+    assert schedule_gate.resolve("schedule", "7 5 * * *", "", at(SUMMER_TUE, 5))[0] == "trends"
+    assert schedule_gate.resolve("schedule", "7 6 * * *", "", at(SUMMER_TUE, 6))[0] == ""
 
 
 def test_delayed_cron_keeps_its_verdict():
     """GitHub lance souvent les cron en retard: la décision ne dépend pas de l'heure."""
-    assert schedule_gate.resolve("schedule", "0 6 * * *", "", at(WINTER_TUE, 6, 55))[0] == "trends"
+    assert schedule_gate.resolve("schedule", "7 6 * * *", "", at(WINTER_TUE, 7, 55))[0] == "trends"
     # l'entrée d'été lancée avec 90 min de retard en hiver tombe à 07:30 à Zurich: toujours ignorée
-    assert schedule_gate.resolve("schedule", "0 5 * * *", "", at(WINTER_TUE, 6, 30))[0] == ""
+    assert schedule_gate.resolve("schedule", "7 5 * * *", "", at(WINTER_TUE, 6, 30))[0] == ""
 
 
 def test_dst_switch_day():
     """29 mars 2026: passage à l'heure d'été à 01:00 UTC, le cron d'été vaut dès le matin."""
     switch = datetime(2026, 3, 29, tzinfo=timezone.utc)
-    assert schedule_gate.resolve("schedule", "0 5 * * *", "", at(switch, 5))[0] == "trends"
-    assert schedule_gate.resolve("schedule", "0 6 * * *", "", at(switch, 6))[0] == ""
+    assert schedule_gate.resolve("schedule", "7 5 * * *", "", at(switch, 5))[0] == "trends"
+    assert schedule_gate.resolve("schedule", "7 6 * * *", "", at(switch, 6))[0] == ""
     back = datetime(2026, 10, 25, tzinfo=timezone.utc)  # retour à l'heure d'hiver
-    assert schedule_gate.resolve("schedule", "0 6 * * *", "", at(back, 6))[0] == "trends"
-    assert schedule_gate.resolve("schedule", "0 5 * * *", "", at(back, 5))[0] == ""
+    assert schedule_gate.resolve("schedule", "7 6 * * *", "", at(back, 6))[0] == "trends"
+    assert schedule_gate.resolve("schedule", "7 5 * * *", "", at(back, 5))[0] == ""
 
 
 def _next_matching(base, dow_field):
@@ -72,7 +73,7 @@ def test_each_valid_entry_fires_at_the_lausanne_time(cron):
     now = day.replace(hour=int(hour), minute=int(minute))
     assert schedule_gate.resolve("schedule", cron, "", now)[0] == mode
     local = now.astimezone(schedule_gate.ZURICH)
-    assert (local.hour, local.minute) == (LOCAL_HOUR[mode], 0)
+    assert (local.hour, local.minute) == (LOCAL_HOUR[mode], LOCAL_MINUTE[mode])
     assert local.weekday() in LOCAL_DAYS[mode]
     expected_days = {(d + 1) % 7 for d in LOCAL_DAYS[mode]}
     assert (set(range(7)) if dow == "*" else {int(d) for d in dow.split(",")}) == expected_days

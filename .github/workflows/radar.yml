@@ -6,12 +6,13 @@ on:
     # Zurich (CET, UTC+1) et une pour l'heure d'été (CEST, UTC+2). schedule_gate.py
     # garde celle qui correspond au jour et ignore l'autre. Liste à garder identique
     # à schedule_gate.SCHEDULES (vérifié par tests/test_schedule_gate.py).
-    - cron: '0 6 * * *'     # --trends, tous les jours 07:00 (hiver)
-    - cron: '0 5 * * *'     # --trends, tous les jours 07:00 (été)
-    - cron: '0 7 * * 2,5'   # --ecommerce, mardi et vendredi 08:00 (hiver)
-    - cron: '0 6 * * 2,5'   # --ecommerce, mardi et vendredi 08:00 (été)
-    - cron: '0 18 * * 0'    # --weekly-report, dimanche 19:00 (hiver)
-    - cron: '0 17 * * 0'    # --weekly-report, dimanche 19:00 (été)
+    # Minutes hors heure pile: GitHub retarde ou saute souvent les cron à :00.
+    - cron: '7 6 * * *'     # --trends, tous les jours 07:07 (hiver)
+    - cron: '7 5 * * *'     # --trends, tous les jours 07:07 (été)
+    - cron: '13 7 * * 2,5'  # --ecommerce, mardi et vendredi 08:13 (hiver)
+    - cron: '13 6 * * 2,5'  # --ecommerce, mardi et vendredi 08:13 (été)
+    - cron: '7 18 * * 0'    # --weekly-report, dimanche 19:07 (hiver)
+    - cron: '7 17 * * 0'    # --weekly-report, dimanche 19:07 (été)
   workflow_dispatch:
     inputs:
       mode:

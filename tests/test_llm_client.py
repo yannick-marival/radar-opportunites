@@ -27,7 +27,7 @@ def test_default_providers():
     got = {role: [(p.name, p.model) for p in provs] for role, provs in c.providers.items()}
     assert got == {
         "filter": [("groq", "openai/gpt-oss-20b")],
-        "qualifier": [("groq", "openai/gpt-oss-120b")],
+        "qualifier": [("groq", "openai/gpt-oss-120b"), ("groq", "openai/gpt-oss-20b")],
         "auditor": [("groq", "qwen/qwen3.8-27b")],
     }
 

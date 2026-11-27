@@ -30,13 +30,15 @@ MODES = {
 }
 
 # cron UTC -> (mode, décalage de Zurich en heures pour lequel l'entrée est valide)
+# Minutes décalées de l'heure pile: GitHub retarde ou saute souvent les cron à :00
+# (pic de charge). Le 27.11.2026, aucun cron de 05:00-07:00 UTC n'a été lancé.
 SCHEDULES = {
-    "0 6 * * *": ("trends", 1),          # tous les jours 07:00, heure d'hiver
-    "0 5 * * *": ("trends", 2),          # tous les jours 07:00, heure d'été
-    "0 7 * * 2,5": ("ecommerce", 1),     # mardi et vendredi 08:00, hiver
-    "0 6 * * 2,5": ("ecommerce", 2),     # mardi et vendredi 08:00, été
-    "0 18 * * 0": ("weekly-report", 1),  # dimanche 19:00, hiver
-    "0 17 * * 0": ("weekly-report", 2),  # dimanche 19:00, été
+    "7 6 * * *": ("trends", 1),           # tous les jours 07:07, heure d'hiver
+    "7 5 * * *": ("trends", 2),           # tous les jours 07:07, heure d'été
+    "13 7 * * 2,5": ("ecommerce", 1),     # mardi et vendredi 08:13, hiver
+    "13 6 * * 2,5": ("ecommerce", 2),     # mardi et vendredi 08:13, été
+    "7 18 * * 0": ("weekly-report", 1),   # dimanche 19:07, hiver
+    "7 17 * * 0": ("weekly-report", 2),   # dimanche 19:07, été
 }
 
 

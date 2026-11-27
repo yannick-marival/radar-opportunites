@@ -563,11 +563,12 @@ def test_qualify_trend_retries_once_then_gives_up(monkeypatch):
     calls = []
 
     def fake_call(self, provider, messages, response_format=None):
-        calls.append(1)
+        calls.append(provider.model)
         return llm_client.LLMResponse("pas du json", provider.model, provider.name, 10, 0.0)
     monkeypatch.setattr(LLMClient, "_call_openai_compatible", fake_call)
     assert LLMClient().qualify_trend("x", "saas") is None
-    assert len(calls) == 2
+    # un seul nouvel essai par modèle, puis le modèle de secours
+    assert calls == ["openai/gpt-oss-120b"] * 2 + ["openai/gpt-oss-20b"] * 2
 
 
 def test_qualify_trend_respects_the_cost_cap(monkeypatch):

@@ -25,7 +25,10 @@ DEFAULT_PROVIDERS = {
     "FILTER": "groq:openai/gpt-oss-20b",
     # gpt-oss-120b: le compte Gemini est en HTTP 402 (crédits épuisés). Sans
     # QUALIFIER_PROVIDERS dans .env, le radar doit quand même qualifier.
-    "QUALIFIER": "groq:openai/gpt-oss-120b",
+    # gpt-oss-20b en secours: chez Groq, la limite de débit est comptée par modèle,
+    # il reste donc disponible quand le 120b est saturé (11 analyses sur 18
+    # perdues le 27.11.2026 avec un seul modèle).
+    "QUALIFIER": "groq:openai/gpt-oss-120b,groq:openai/gpt-oss-20b",
     "AUDITOR": "groq:qwen/qwen3.8-27b",
 }
 
@@ -49,6 +52,26 @@ PROVIDER_ENDPOINTS = {
 
 
 MAX_RETRY_AFTER_SECS = 60
+# Attentes 429 autorisées par appel, en plus des nouveaux essais sur erreur réseau:
+# une limite de débit n'est pas une panne, elle ne doit pas épuiser les essais.
+MAX_RATE_LIMIT_WAITS = 4
+
+# Champs facultatifs du pack de publication: null renvoyé par le modèle -> "".
+OPTIONAL_TEXT_FIELDS = ("category", "exact_name", "availability_eu", "availability_detail",
+                        "screen_text", "voice_over", "post_caption")
+
+
+def schema_error_fields(e: ValidationError) -> str:
+    """Noms des champs en erreur (jamais leur contenu), pour diagnostiquer les rejets."""
+    names = sorted({".".join(str(p) for p in err.get("loc", ())) or "racine" for err in e.errors()})
+    return ", ".join(names[:5])
+
+
+def _blank_optional_nulls(data: Any) -> Any:
+    """Le mode strict refuse null pour un str: un champ facultatif à null devient ""."""
+    if isinstance(data, dict):
+        return {k: ("" if v is None and k in OPTIONAL_TEXT_FIELDS else v) for k, v in data.items()}
+    return data
 
 
 def retry_after_seconds(response: Any) -> Optional[float]:
@@ -539,6 +562,11 @@ class ProductQualification(BaseModel):
     voice_over: str = ""
     post_caption: str = ""
 
+    @model_validator(mode="before")
+    @classmethod
+    def blank_nulls(cls, data):
+        return _blank_optional_nulls(data)
+
     @model_validator(mode="after")
     def clean_fields(self):
         if self.opportunity_type not in PRODUCT_TYPES:
@@ -567,7 +595,7 @@ def parse_product(content: Optional[str]) -> Optional[Dict[str, Any]]:
         if refused:
             print(f"  ⚠️ Qualifier e-commerce: {refused[0].removeprefix('Value error, ')}")
         else:
-            print(f"  ⚠️ Qualifier e-commerce: réponse hors schéma ({e.error_count()} erreur(s))")
+            print(f"  ⚠️ Qualifier e-commerce: réponse hors schéma ({e.error_count()} erreur(s): {schema_error_fields(e)})")
         return None
 
 
@@ -654,6 +682,11 @@ class TrendQualification(BaseModel):
     voice_over: str = ""
     post_caption: str = ""
 
+    @model_validator(mode="before")
+    @classmethod
+    def blank_nulls(cls, data):
+        return _blank_optional_nulls(data)
+
     @model_validator(mode="after")
     def clean_fields(self):
         if self.opportunity_type not in TREND_TYPES:
@@ -679,7 +712,7 @@ def parse_trend(content: Optional[str]) -> Optional[Dict[str, Any]]:
         if refused:
             print(f"  ⚠️ Qualifier tendances: {refused[0].removeprefix('Value error, ')}")
         else:
-            print(f"  ⚠️ Qualifier tendances: réponse hors schéma ({e.error_count()} erreur(s))")
+            print(f"  ⚠️ Qualifier tendances: réponse hors schéma ({e.error_count()} erreur(s): {schema_error_fields(e)})")
         return None
 
 
@@ -807,7 +840,9 @@ class LLMClient:
         if response_format:
             payload["response_format"] = response_format
 
-        for attempt in range(max_retries):
+        attempt = 0
+        rate_limit_waits = 0
+        while attempt < max_retries:
             try:
                 response = requests.post(
                     f"{provider.base_url}/chat/completions",
@@ -818,9 +853,14 @@ class LLMClient:
 
                 if response.status_code == 429:
                     # Rate limit: attendre le délai demandé par Retry-After (limites par
-                    # minute de Groq), sinon 2 s puis 4 s, et réessayer
+                    # minute de Groq), sinon 2 s, 4 s, 8 s..., et réessayer sans consommer
+                    # un essai. Au-delà de MAX_RATE_LIMIT_WAITS, on passe au modèle suivant.
+                    if rate_limit_waits >= MAX_RATE_LIMIT_WAITS:
+                        print(f"  ❌ {provider.name}/{provider.model}: limite de débit persistante, modèle suivant")
+                        return None
                     retry_after = retry_after_seconds(response)
-                    wait_time = retry_after if retry_after is not None else min(2 ** attempt * 2, 30)
+                    wait_time = retry_after if retry_after is not None else min(2 ** rate_limit_waits * 2, 30)
+                    rate_limit_waits += 1
                     source = " (Retry-After)" if retry_after is not None else ""
                     print(f"  ⚠️ {provider.name} rate limit, attente {wait_time:g}s{source}...")
                     time.sleep(wait_time)
@@ -846,8 +886,9 @@ class LLMClient:
                 )
 
             except requests.exceptions.RequestException as e:
-                if attempt < max_retries - 1:
-                    print(f"  ⚠️ {provider.name} erreur, retry {attempt + 2}/{max_retries}")
+                attempt += 1
+                if attempt < max_retries:
+                    print(f"  ⚠️ {provider.name} erreur, retry {attempt + 1}/{max_retries}")
                     time.sleep(2)
                 else:
                     print(f"  ❌ {provider.name} échec après {max_retries} tentatives: {str(e)[:80]}")

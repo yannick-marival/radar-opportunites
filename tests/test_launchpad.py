@@ -261,6 +261,7 @@ def test_generate_json_retries_once_then_next_provider(monkeypatch):
 
 
 def test_generate_json_gives_up_after_two_invalid_answers_and_respects_the_cap(monkeypatch):
+    monkeypatch.setenv("QUALIFIER_PROVIDERS", "groq:openai/gpt-oss-120b")
     calls = []
     monkeypatch.setattr(LLMClient, "_call_openai_compatible",
                         lambda self, *a, **k: calls.append(1) or LLMResponse("{}", "m", "groq", 0, 0.0))
