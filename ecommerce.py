@@ -467,7 +467,8 @@ def _ecommerce_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, i
         if analysis is None:
             continue  # échec (fail closed): pas marqué vu, réessayé au prochain passage
         stats["analysed"] += 1
-        guardrails.check_brand(analysis, ["product_name", "search_keywords"])
+        guardrails.check_brand(analysis, ecommerce_telegram.PRODUCT_BRAND_FIELDS)
+        guardrails.check_availability(analysis)
         product = {**analysis, "external_id": post["id"], "platform": post["platform"], "url": post["url"],
                    "caption": post["caption"][:1500], "buy_signals": post["buy_signals"],
                    "likes": post["likes"], "comment_count": post["comment_count"],

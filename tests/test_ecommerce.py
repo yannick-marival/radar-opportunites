@@ -41,6 +41,13 @@ ANALYSIS = {
 SCRIPT = {"hook": "Ton bureau ne sera plus jamais en désordre",
           "demonstration": "Avant/après: les câbles se clipsent en 5 secondes",
           "cta": "Le lien affilié est dans ma bio #pub"}
+# Pack de publication (lot 6)
+PACK = {"exact_name": "Organiseur de câbles magnétique", "availability_eu": "Achetable EU/CH",
+        "availability_detail": "Amazon FR/DE, environ 15 CHF (estimation)",
+        "screen_text": "Fini les câbles qui traînent", "post_caption": "Mon bureau rangé en 5 secondes #bureau #astuce #pub",
+        "voice_over": "Regarde ce bureau. Les câbles se clipsent sur l'aimant en cinq secondes et ne tombent "
+                      "plus jamais. Simple, propre, pas cher. Le lien affilié est dans ma bio."}
+ANALYSIS = {**ANALYSIS, **PACK}
 # Réponse brute du QUALIFIER (script imbriqué) et résultat validé (script aplati)
 ANALYSIS_RAW = {**ANALYSIS, "ready_to_post_script": SCRIPT}
 ANALYSIS = {**ANALYSIS, "script_hook": SCRIPT["hook"], "script_demo": SCRIPT["demonstration"],
@@ -397,14 +404,34 @@ def test_search_links_are_url_encoded():
 
 def test_product_message_has_escaped_fields_and_links():
     message = ecommerce_telegram.format_product_message(
-        {**_product(), "product_name": "<b>Gadget</b> & co", "url": "https://www.tiktok.com/@x/video/1"})
-    assert "&lt;b&gt;Gadget&lt;/b&gt; &amp; co" in message
-    assert "9/10" in message
+        {**_product(), "exact_name": "<b>Gadget</b> & co", "search_keywords": ["desk cable clips & holder", "b", "c"],
+         "demand_proof": "x < y & z", "url": "https://www.tiktok.com/@x/video/1"})
+    assert "🔥 <b>&lt;b&gt;Gadget&lt;/b&gt; &amp; co</b> — 9/10" in message
+    assert "🔥 <b>Pourquoi maintenant :</b> x &lt; y &amp; z" in message
     assert 'href="https://www.aliexpress.com/wholesale?SearchText=desk+cable+clips+%26+holder"' in message
-    assert 'href="https://www.amazon.com/s?k=magnetic+cable+organizer"' in message
     assert 'href="https://www.tiktok.com/@x/video/1"' in message
-    for key in ("demand_proof", "margin_potential", "marketing_angle", "video_hook"):
-        assert ANALYSIS[key].replace("'", "&#x27;") in message
+    assert "💰 <b>Gain estimé :</b> " + ANALYSIS["unit_economics"].replace("'", "&#x27;") in message
+    assert "🛒 <b>Disponibilité EU/CH :</b> Amazon FR/DE, environ 15 CHF (estimation)" in message
+
+
+@pytest.mark.parametrize("exact, shown", [("Owala FreeSip 24 oz", "Owala FreeSip 24 oz"),
+                                          ("Inconnu", "Organiseur générique"), ("", "Organiseur générique"),
+                                          ("  ", "Organiseur générique")])
+def test_card_title_prefers_the_exact_name(exact, shown):
+    assert ecommerce_telegram.display_name({"exact_name": exact, "product_name": "Organiseur générique"}) == shown
+    assert ecommerce_telegram.display_name({"exact_name": exact, "name": "Organiseur générique"}) == shown
+
+
+def test_product_card_is_short_and_ordered():
+    message = ecommerce_telegram.format_product_message({**_product(), "url": "https://www.tiktok.com/@x/video/1"})
+    order = ["— 9/10", "🏷️ Affiliation Rapide · TikTok", "Disponibilité EU/CH", "Gain estimé", "Risques :",
+             "Pourquoi maintenant", "PACK VIDÉO", "Texte écran", "Voix off", "Légende", "Vitrine",
+             "Vidéo source", "Vérifier en 1 clic", "🚀 <b>Publier :</b>"]
+    positions = [message.index(part) for part in order]
+    assert positions == sorted(positions)
+    assert message.count("Risques") == 1
+    for old in ("Marge :", "Angle marketing", "Accroche vidéo", "Sourcing", "amazon.com/s?k="):
+        assert old not in message
 
 
 def test_send_message_uses_the_official_api(monkeypatch, telegram):
@@ -608,36 +635,24 @@ def test_telegram_and_urllib_are_blocked_by_default():
 AFFILIATE = {"url": "https://beacons.ai/moi#bureau", "label": "Bureau & Tech", "matched": "cable", "demo": False}
 
 
-def test_card_shows_the_affiliate_block_with_ready_to_paste_calls_to_action():
+def test_card_shows_the_matched_storefront_in_the_video_pack():
     message = ecommerce_telegram.format_product_message(_product(), AFFILIATE)
-    assert "🔗 <b>Lien affilié prêt à partager</b> — Bureau &amp; Tech" in message
-    assert '<a href="https://beacons.ai/moi#bureau">https://beacons.ai/moi#bureau</a>' in message
-    assert "<code>Link in bio 🔗</code>" in message
-    assert "d'abord une vraie réponse utile" in message
-    assert "<code>I keep the links for this kind of product here: https://beacons.ai/moi#bureau</code>" in message
-    assert "Jamais de lien Amazon brut en DM ou en commentaire" in message
-    assert "Lien de démonstration" not in message
-    # les liens de sourcing restent toujours là, après le bloc affilié
-    assert message.index("Lien affilié") < message.index("aliexpress.com/wholesale") \
-        < message.index("amazon.com/s?k=")
+    assert ('🔗 <b>Vitrine (Bureau &amp; Tech) :</b> '
+            '<a href="https://beacons.ai/moi#bureau">https://beacons.ai/moi#bureau</a>') in message
+    assert "test-vitrine" not in message
+    assert message.index("PACK VIDÉO") < message.index("Vitrine (Bureau") < message.index("Vérifier en 1 clic")
 
 
-def test_card_without_affiliate_keeps_sourcing_links_only():
+def test_card_without_affiliate_uses_the_default_storefront():
     message = ecommerce_telegram.format_product_message(_product())
-    assert "Lien affilié" not in message
-    assert "aliexpress.com/wholesale" in message and "amazon.com/s?k=" in message
+    assert ('🔗 <b>Vitrine :</b> <a href="https://beacons.ai/test-vitrine">https://beacons.ai/test-vitrine</a>'
+            in message)
+    assert "aliexpress.com/wholesale" in message
 
 
-def test_raw_amazon_affiliate_link_is_never_proposed_for_dm_or_comments():
-    raw = {**AFFILIATE, "url": "https://www.amazon.fr/dp/B000?tag=moi-21"}
-    message = ecommerce_telegram.format_product_message(_product(), raw)
-    assert "I keep the links" not in message
-    assert "lien Amazon brut, à mettre dans votre vitrine" in message
-
-
-def test_demo_links_are_flagged():
+def test_demo_links_are_never_shown_on_a_card():
     message = ecommerce_telegram.format_product_message(_product(), {**AFFILIATE, "demo": True})
-    assert "Lien de démonstration: copiez affiliates.example.json en affiliates.json" in message
+    assert "beacons.ai/moi" not in message and "beacons.ai/test-vitrine" in message
 
 
 def test_affiliate_label_and_url_are_escaped():
@@ -668,27 +683,29 @@ def test_notifications_without_any_affiliate_file_still_send(monkeypatch, tmp_pa
     database.insert_product(_product("tiktok:1", 9))
     fake = telegram()
     assert ecommerce_telegram.notify_products() == 1
-    assert "Lien affilié" not in _sent(fake)[0]["body"]["text"]
+    assert "🔗 <b>Vitrine :</b>" in _sent(fake)[0]["body"]["text"]
 
 
 def test_test_telegram_shows_the_demo_affiliate_block_and_buttons(telegram, isolated):
     fake = telegram()
     assert ecommerce_telegram.send_test_card() is True
     body = _sent(fake)[0]["body"]
-    assert "Lien affilié prêt à partager" in body["text"] and "Link in bio" in body["text"]
-    assert "beacons.ai/votre-profil" in body["text"] and "Lien de démonstration" in body["text"]
+    assert "PACK VIDÉO PRÊT À PUBLIER" in body["text"] and "#pub</code>" in body["text"]
+    assert "beacons.ai/votre-profil" not in body["text"] and "beacons.ai/test-vitrine" in body["text"]
     assert "aliexpress.com/wholesale?SearchText=magnetic+cable+organizer" in body["text"]
+    assert "✅ Risques : Aucun blocage" in body["text"]
     assert "🚀 <b>Tendance naissante :</b> 8000 likes, 240 commentaires" in body["text"]
     assert [b["callback_data"] for b in body["reply_markup"]["inline_keyboard"][0]] == \
         ["fb:approved:demo", "fb:rejected:demo"]
     assert not os.path.exists(isolated)
 
 
-def test_test_telegram_demo_block_even_without_any_affiliate_file(monkeypatch, tmp_path, telegram):
+def test_test_telegram_card_even_without_any_affiliate_file(monkeypatch, tmp_path, telegram):
     monkeypatch.setattr(config, "AFFILIATES_EXAMPLE_PATH", str(tmp_path / "absent.json"))
     fake = telegram()
     assert ecommerce_telegram.send_test_card() is True
-    assert "Bureau &amp; Tech (DÉMO)" in _sent(fake)[0]["body"]["text"]
+    text = _sent(fake)[0]["body"]["text"]
+    assert "Organiseur de câbles magnétique (DÉMO)" in text and "beacons.ai/test-vitrine" in text
 
 
 # --- Score de vélocité --------------------------------------------------------

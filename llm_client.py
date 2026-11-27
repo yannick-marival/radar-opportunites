@@ -382,7 +382,29 @@ MONETIZATION_FIELDS = """- unit_economics: 1 phrase en français, prix de vente 
 - ready_to_post_script: objet JSON {"hook", "demonstration", "cta"}, script TikTok / Reels de 15 s en
   français. hook: phrase des 2 premières secondes; demonstration: ce que la vidéo montre (8 à 10 s);
   cta: appel à l'action vers « le lien dans ma bio », SANS URL. Pour une « Affiliation Rapide », le
-  cta signale le lien affilié (« lien affilié » ou #pub). Aucune promesse de santé ni de gain."""
+  cta signale le lien affilié (« lien affilié » ou #pub). Aucune promesse de santé ni de gain.
+- exact_name: nom exact du produit tel que la source le montre, avec la marque d'origine si elle est
+  visible (ex: « Owala FreeSip 24 oz »); « Inconnu » si la source ne permet pas de l'identifier.
+  Ne rien inventer.
+- availability_eu: exactement « Achetable EU/CH », « US uniquement » ou « Inconnu ». « Achetable EU/CH »:
+  achetable ET promouvable en affiliation depuis la Suisse (Amazon FR/DE, Galaxus, AliExpress, ou
+  logiciel disponible partout). « US uniquement »: précommande, édition limitée ou vente réservée aux
+  États-Unis, non affiliable en Europe.
+- availability_detail: 1 phrase courte: où l'acheter en Europe ou en Suisse et à quel prix estimé
+  (ex: « Amazon FR/DE, environ 35 CHF (estimation) »), ou pourquoi ce n'est pas possible.
+- screen_text: texte affiché à l'écran pendant les 3 premières secondes, 6 mots maximum, en français,
+  qui arrête le défilement.
+- voice_over: voix off fluide de 15 s (35 à 45 mots) en français, prête à lire telle quelle, qui finit
+  par l'appel à l'action vers le lien en bio (« lien affilié » pour une Affiliation Rapide), SANS URL.
+- post_caption: légende TikTok / Reels / Shorts prête à coller: 1 ou 2 phrases en français puis 3 à 5
+  hashtags français, toujours avec #pub. SANS URL."""
+
+# Disponibilité Europe/Suisse (champ availability_eu)
+AVAILABLE_EU = "Achetable EU/CH"
+US_ONLY = "US uniquement"
+AVAILABILITY_UNKNOWN = "Inconnu"
+AVAILABILITY_VALUES = (AVAILABLE_EU, US_ONLY, AVAILABILITY_UNKNOWN)
+SCREEN_TEXT_MAX_WORDS = 6
 
 TYPE_AFFILIATION = "Affiliation Rapide"
 # Mention exigée dans le cta d'une affiliation (publicité identifiable)
@@ -398,17 +420,33 @@ class PostScript(BaseModel):
     cta: str = Field(min_length=1)
 
 
+def _clean_pack(model):
+    """Pack de publication: champs facultatifs (vides si le modèle les oublie, la fiche
+    se rabat alors sur le script). Texte écran coupé à 6 mots, #pub ajouté à la
+    légende s'il manque, disponibilité hors liste -> « Inconnu »."""
+    for field in ("exact_name", "availability_eu", "availability_detail", "screen_text", "voice_over", "post_caption"):
+        setattr(model, field, " ".join(getattr(model, field).split()))
+    model.screen_text = " ".join(model.screen_text.split()[:SCREEN_TEXT_MAX_WORDS])
+    if model.post_caption and "#pub" not in model.post_caption.lower():
+        model.post_caption = f"{model.post_caption} #pub"
+    matches = [v for v in AVAILABILITY_VALUES if v.lower() == model.availability_eu.lower()]
+    model.availability_eu = matches[0] if matches else (AVAILABILITY_UNKNOWN if model.availability_eu else "")
+
+
 def _check_monetization(model, label: str):
     """Contrôles communs: texte brut, pas d'URL dans le script, mention affiliée."""
+    _clean_pack(model)
     script = model.ready_to_post_script
     texts = [model.unit_economics, model.arbitrage_ch_fr, model.monetization_action_plan,
-             script.hook, script.demonstration, script.cta]
-    if any(not t.strip() for t in texts):
+             script.hook, script.demonstration, script.cta,
+             model.exact_name, model.availability_detail, model.screen_text, model.voice_over, model.post_caption]
+    if any(not t.strip() for t in texts[:6]):
         raise ValueError(f"{label} refusé: champ de monétisation vide")
     for marker in MARKDOWN_MARKERS:
         if any(marker in t for t in texts):
             raise ValueError(f"{label} refusé: Markdown « {marker} » (texte brut uniquement)")
-    if any(u in t.lower() for t in (script.hook, script.demonstration, script.cta) for u in ("http", "www.")):
+    if any(u in t.lower() for t in (script.hook, script.demonstration, script.cta, model.screen_text,
+                                     model.voice_over, model.post_caption) for u in ("http", "www.")):
         raise ValueError(f"{label} refusé: URL dans le script (le lien vient de affiliate_matcher)")
     if model.opportunity_type == TYPE_AFFILIATION and not any(d in script.cta.lower() for d in AFFILIATE_DISCLOSURES):
         raise ValueError(f"{label} refusé: le cta d'une affiliation doit signaler le lien affilié")
@@ -493,6 +531,13 @@ class ProductQualification(BaseModel):
     arbitrage_ch_fr: str = Field(min_length=1)
     monetization_action_plan: str = Field(min_length=1)
     ready_to_post_script: PostScript
+    # Pack de publication (facultatif: la fiche se rabat sur le script si vide)
+    exact_name: str = ""
+    availability_eu: str = ""
+    availability_detail: str = ""
+    screen_text: str = ""
+    voice_over: str = ""
+    post_caption: str = ""
 
     @model_validator(mode="after")
     def clean_fields(self):
@@ -601,6 +646,13 @@ class TrendQualification(BaseModel):
     arbitrage_ch_fr: str = Field(min_length=1)
     monetization_action_plan: str = Field(min_length=1)
     ready_to_post_script: PostScript
+    # Pack de publication (facultatif: la fiche se rabat sur le script si vide)
+    exact_name: str = ""
+    availability_eu: str = ""
+    availability_detail: str = ""
+    screen_text: str = ""
+    voice_over: str = ""
+    post_caption: str = ""
 
     @model_validator(mode="after")
     def clean_fields(self):

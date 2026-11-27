@@ -85,6 +85,7 @@ ATOM = "{http://www.w3.org/2005/Atom}"
 HT = "{https://trends.google.com/trending/rss}"
 PH_FOOTER = ("Discussion", "|", "Link", "Discussion | Link")
 MAX_LLM_CHARS = 2500
+TREND_BRAND_FIELDS = ["name", "exact_name", "keyword", "keyword_fr"]  # garde-fou marques protégées
 SEEN_PREFIX = "trends:"  # clé seen_posts propre à --trends (le radar principal garde les siennes)
 
 ARBITRAGE_VIRGIN = "Vierge en CH/FR (indice)"
@@ -525,36 +526,32 @@ def trend_affiliate(trend: Dict[str, Any], affiliates: Optional[Dict[str, Any]] 
 
 
 def format_trend_message(trend: Dict[str, Any], affiliate: Optional[Dict[str, Any]] = None) -> str:
-    e = html.escape
+    """Fiche tendance courte (mobile): une ligne Risques, pack vidéo prêt à copier,
+    liens de vérification, de publication et du kit. Textes échappés."""
+    e = lambda key: html.escape(" ".join(str(trend.get(key) or "").split()))
     counts = trend.get("suggest_counts") or {}
-    detail = (" (suggestions " + ", ".join(f"{k.upper()} {v}" for k, v in counts.items()) + ")") if counts else ""
+    detail = (" (suggestions Google " + " · ".join(f"{k.upper()} {v}" for k, v in counts.items())
+              + ", pas un volume de recherche)") if counts else ""
     lines = [
-        f"📈 <b>{e(trend['name'])}</b> — {trend['score']}/10",
-        f"🏷️ {e(trend['opportunity_type'])} · {e(trend['source'])} {e(trend['community'])} "
-        f"({e(engagement_text(trend))})",
-        f"🗺️ {e(trend['arbitrage'])}{e(detail)}",
-        f"🔥 {e(trend['demand_signal'])}",
-        f"🔑 <code>{e(trend['keyword'])}</code> · <code>{e(trend['keyword_fr'])}</code>",
-        f"⚠️ {e(trend['risks'])}",
+        f"📈 <b>{html.escape(ecommerce_telegram.display_name(trend))}</b> — {trend['score']}/10",
+        f"🏷️ {e('opportunity_type')} · {e('source')} {e('community')} ({html.escape(engagement_text(trend))})"
+        f" · 🗺️ {e('arbitrage')}{html.escape(detail)}",
     ]
-    warning = guardrails.price_warning(trend)
-    if warning:
-        lines.append(e(warning))
-    kit = ecommerce_telegram.monetization_section(trend, with_type=False)
-    if kit:
-        lines += ["", kit]
-    files = launchpad.kit_section(launchpad.decode_paths(trend.get("launch_kit")))
-    if files:
-        lines += ["", files]
-    if affiliate:
-        lines += ["", ecommerce_telegram.affiliate_section(affiliate)]
+    if e("availability_detail"):
+        lines.append(f"🛒 <b>Disponibilité EU/CH :</b> {e('availability_detail')}")
+    if e("unit_economics"):
+        lines.append(f"💰 <b>Gain estimé :</b> {e('unit_economics')}")
+    lines.append(html.escape(guardrails.risk_line(trend, TREND_BRAND_FIELDS)))
+    lines.append(f"🔥 <b>Pourquoi maintenant :</b> {e('demand_signal')}")
+    lines += ["", ecommerce_telegram.pack_section(trend, affiliate), ""]
+    if str(trend.get("url") or "").startswith("http"):
+        lines.append(f"📰 <b>Source :</b> {ecommerce_telegram._link(trend['url'], 'Voir la discussion')}")
     check = ecommerce_telegram.verification_section(trend.get("score"), trend.get("keyword_fr") or trend.get("keyword"),
                                                     trend.get("keyword"))
-    if check:
-        lines += ["", check]
-    if str(trend.get("url") or "").startswith("http"):
-        lines += ["", ecommerce_telegram._link(trend["url"], "Voir la discussion")]
-    lines.append("<i>Indice Google Suggest: présence de suggestions, pas un volume de recherche.</i>")
+    lines += [line for line in (check, ecommerce_telegram.publish_line()) if line]
+    files = launchpad.kit_section(launchpad.decode_paths(trend.get("launch_kit")))
+    if files:
+        lines.append(files)
     return "\n".join(lines)
 
 
@@ -572,6 +569,7 @@ def notify_trends(dry_run: bool = False) -> int:
         if ecommerce_telegram.send_message(format_trend_message(trend, trend_affiliate(trend, affiliates))):
             database.mark_trend_notified(trend["id"])
             sent += 1
+            ecommerce_telegram.send_voice_over(trend, ecommerce_telegram.display_name(trend))
     print(f"  📨 {sent}/{len(trends)} fiche(s) tendance envoyée(s) sur Telegram")
     return sent
 
@@ -665,7 +663,8 @@ def _trends_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, int]
         if analysis is None:
             continue  # échec (fail closed): pas marqué vu, réessayé au prochain passage
         stats["analysed"] += 1
-        guardrails.check_brand(analysis, ["name", "keyword", "keyword_fr"])
+        guardrails.check_brand(analysis, TREND_BRAND_FIELDS)
+        guardrails.check_availability(analysis)
         if post["source"] == GOOGLE_TRENDS:
             guardrails.check_person_topic(analysis, post["title"], post["text"])
         arbitrage = probe.check(analysis["keyword"], analysis["keyword_fr"])

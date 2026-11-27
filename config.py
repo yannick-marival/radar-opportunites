@@ -275,6 +275,7 @@ PROTECTED_BRANDS = _csv(os.getenv("PROTECTED_BRANDS") or (
     "Rockstar Games,Call of Duty,Nike,Adidas,Gucci,Louis Vuitton,Chanel,Rolex,Dyson,Labubu,Pop Mart,"
     "Funko,NFL,NBA,FIFA"))
 GUARD_BRAND_MAX_SCORE = 6
+GUARD_US_ONLY_MAX_SCORE = 6              # précommande ou édition limitée US, non affiliable en Europe
 GUARD_PERSON_MAX_SCORE = 6               # sujet Google Trends = nom de personne sans sortie produit
 GUARD_COMMERCIAL_EVENTS = ["black friday", "cyber monday", "prime day", "singles day", "christmas",
                            "noël", "weihnachten", "halloween", "valentine", "saint valentin",
@@ -282,6 +283,17 @@ GUARD_COMMERCIAL_EVENTS = ["black friday", "cyber monday", "prime day", "singles
                            "back to school", "rentrée", "soldes"]
 IMPULSE_PRICE_MAX_USD = float(os.getenv("IMPULSE_PRICE_MAX_USD") or "150")  # avertissement au-delà
 IMPULSE_PRICE_RANGE_USD = "15-80 $"      # zone d'achat impulsif TikTok (texte de l'avertissement)
+# Pack de publication des fiches Telegram (lot 6). Vitrine quand affiliates.json est
+# absent (GitHub Actions) ou qu'aucune règle ne correspond.
+DEFAULT_STOREFRONT_URL = os.getenv("DEFAULT_STOREFRONT_URL") or "https://beacons.ai/yanpolak"
+PUBLISH_LINKS = [("CapCut", "https://www.capcut.com/editor"),
+                 ("TikTok", "https://www.tiktok.com/tiktokstudio/upload"),
+                 ("YouTube Studio", "https://studio.youtube.com")]
+# Voix off MP3 gratuite (edge-tts) envoyée après chaque fiche >= VOICE_OVER_MIN_SCORE
+VOICE_OVER_AUDIO = (os.getenv("VOICE_OVER_AUDIO") or "true").strip().lower() in ("1", "true", "yes", "oui")
+VOICE_OVER_MIN_SCORE = 7
+TTS_VOICE = os.getenv("TTS_VOICE") or "fr-FR-HenriNeural"
+TTS_TIMEOUT_SECS = 60
 TRENDS_RSS_MAX_PER_SOURCE = int(os.getenv("TRENDS_RSS_MAX_PER_SOURCE") or "3")  # par flux (et par pays)
 TRENDS_RSS_MAX_BYTES = 2_000_000         # flux plus gros refusé
 

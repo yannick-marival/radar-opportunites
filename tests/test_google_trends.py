@@ -211,7 +211,7 @@ def test_event_with_a_high_score_gets_a_video_script_kit_in_launches(monkeypatch
     assert len(files) == 1 and files[0].endswith("_manette-compatible-console_affiliation.md")
     with open(os.path.join(config.LAUNCHES_DIR, files[0]), encoding="utf-8") as f:
         assert "Regarde ça (démo)" in f.read()                                  # scripts vidéo du kit
-    assert "Kit de lancement généré" in telegram.texts[0]
+    assert "📁 <b>Kit complet :</b>" in telegram.texts[0]
 
 
 def test_dry_run_never_reads_google_trends(monkeypatch):

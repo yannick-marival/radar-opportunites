@@ -36,6 +36,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+import affiliate_matcher
 import config
 from llm_client import AFFILIATE_DISCLOSURES, MARKDOWN_MARKERS, TYPE_AFFILIATION
 
@@ -278,13 +279,23 @@ def _page(title: str, body: str) -> str:
 def render_affiliation(item: Dict[str, Any], kit: Dict[str, Any], affiliate: Optional[Dict[str, Any]]) -> str:
     name = item.get("name") or item.get("product_name")
     keyword = (item.get("search_keywords") or [item.get("keyword")])[0] or name
-    link = _safe_url((affiliate or {}).get("url"))
+    shop = affiliate_matcher.storefront(affiliate)
+    link = _safe_url(shop["url"])
     lines = [f"# Kit affiliation : {name}", "",
              f"Score {item.get('score')}/10. Unit economics : {item.get('unit_economics') or '?'}", "",
              "## Liens", "",
-             f"- Lien affilié à mettre en bio : {link or 'aucun lien trouvé dans affiliates.json'}",
+             f"- Lien vitrine à mettre en bio : {link or 'aucun lien valide'}"
+             + (" (vitrine par défaut, DEFAULT_STOREFRONT_URL)" if shop["default"] else ""),
              f"- Recherche partenaire à ajouter à votre vitrine Beacons : {amazon_search_url(keyword)}",
              "- Rappel : jamais de lien Amazon brut en DM ou en commentaire, toujours la vitrine.", ""]
+    pack = [(label, " ".join(str(item.get(key) or "").split()))
+            for label, key in (("Texte écran (0-3 s)", "screen_text"), ("Voix off (15 s)", "voice_over"),
+                               ("Légende", "post_caption"))]
+    if any(text for _, text in pack):
+        lines += ["## Pack vidéo prêt à publier", ""]
+        lines += [f"- {label} : {text}" for label, text in pack if text]
+        lines += [f"- Vitrine : {link or 'aucun lien valide'}",
+                  "- Créer et publier : " + " · ".join(f"{label} {url}" for label, url in config.PUBLISH_LINKS), ""]
     for i, script in enumerate(kit["scripts"], 1):
         lines += [f"## Script {i} (15 s)", "", f"- Hook (2 s) : {script['hook']}",
                   f"- Démonstration : {script['demonstration']}", f"- Appel à l'action : {script['cta']}", ""]
@@ -422,7 +433,7 @@ def kit_section(paths: List[str]) -> str:
     """Bloc Telegram: fichiers générés et commande pour démarrer."""
     if not paths:
         return ""
-    lines = ["🚀 <b>Kit de lancement généré</b>"]
+    lines = ["📁 <b>Kit complet :</b>"]
     for path in paths:
         if path.endswith("_mvp_prompt.md"):
             lines.append(f'<code>claude "$(cat {html.escape(path)})"</code>')

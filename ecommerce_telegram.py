@@ -17,9 +17,12 @@ Notifications Telegram du pipeline e-commerce (produits viraux TikTok).
 """
 import html
 import json
+import os
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from typing import Any, Dict, List, Optional
 
 import affiliate_matcher
@@ -27,10 +30,12 @@ import config
 import database
 import guardrails
 import launchpad
+import voice_audio
 
 TELEGRAM_BASE = "https://api.telegram.org/bot{token}/{method}"
 TELEGRAM_API = TELEGRAM_BASE.replace("{method}", "sendMessage")
 TIMEOUT_SECS = 15
+AUDIO_TIMEOUT_SECS = 60
 FEEDBACK_OFFSET_KEY = "telegram_feedback_offset"
 FEEDBACK_BUTTONS = (("✅ Pépite", "approved"), ("❌ Rejeter", "rejected"))
 MAX_MESSAGE = 4096
@@ -77,65 +82,52 @@ def google_trends_ch_url(keyword: str) -> str:
 
 
 def verification_section(score: Any, keyword_ch: Optional[str], keyword_supplier: Optional[str]) -> str:
-    """Trois liens de vérification en un clic pour une opportunité notée >=
+    """Une ligne, trois liens de vérification en un clic pour une opportunité notée >=
     VERIFY_LINKS_MIN_SCORE: concurrence publicitaire et demande en Suisse (mot-clé
     français si disponible), prix fournisseur (mot-clé anglais). Vide sinon."""
     keyword_ch = str(keyword_ch or "").strip()
     keyword_supplier = str(keyword_supplier or "").strip() or keyword_ch
     if int(score or 0) < config.VERIFY_LINKS_MIN_SCORE or not keyword_ch:
         return ""
-    return "\n".join([
-        "✅ <b>Vérifier en 1 clic</b>",
-        f"📣 Concurrence pub : {_link(meta_ad_library_url(keyword_ch), f'Meta Ad Library CH « {keyword_ch} »')}",
-        f"📊 Demande suisse : {_link(google_trends_ch_url(keyword_ch), f'Google Trends CH « {keyword_ch} »')}",
-        f"🏭 Prix fournisseur : {_link(aliexpress_url(keyword_supplier), f'AliExpress « {keyword_supplier} »')}",
-    ])
+    return ("🔍 <b>Vérifier en 1 clic :</b> "
+            f"{_link(meta_ad_library_url(keyword_ch), 'Meta Ads CH')} · "
+            f"{_link(google_trends_ch_url(keyword_ch), 'Google Trends CH')} · "
+            f"{_link(aliexpress_url(keyword_supplier), 'AliExpress')}")
+
+
+def publish_line() -> str:
+    """Liens directs vers les outils gratuits de montage et de publication."""
+    return "🚀 <b>Publier :</b> " + " · ".join(_link(url, label) for label, url in config.PUBLISH_LINKS)
+
+
+def display_name(item: Dict[str, Any]) -> str:
+    """Nom exact (marque d'origine) si le QUALIFIER l'a identifié, sinon le nom générique."""
+    exact = " ".join(str(item.get("exact_name") or "").split())
+    if exact and exact.lower() != "inconnu":
+        return exact
+    return str(item.get("name") or item.get("product_name") or "").strip()
+
+
+def pack_section(item: Dict[str, Any], affiliate: Optional[Dict[str, Any]] = None) -> str:
+    """Pack vidéo prêt à copier (balises <code>: copie en un toucher). Anciennes fiches
+    sans pack: texte écran et voix off tirés du script, légende = hook + #pub."""
+    clean = lambda key: " ".join(str(item.get(key) or "").split())
+    hook = clean("script_hook")
+    screen = clean("screen_text") or " ".join(hook.split()[:6])
+    voice = voice_audio.voice_text(item)
+    caption = clean("post_caption") or (f"{hook} #pub" if hook else "")
+    lines = ["🎬 <b>PACK VIDÉO PRÊT À PUBLIER (15 s)</b>"]
+    for emoji, label, text in (("📺", "Texte écran", screen), ("🎙️", "Voix off", voice), ("📝", "Légende", caption)):
+        if text:
+            lines.append(f"{emoji} <b>{label} :</b> <code>{html.escape(text)}</code>")
+    shop = affiliate_matcher.storefront(affiliate)
+    label = "" if shop["default"] or shop["label"] == "Vitrine" else f" ({html.escape(shop['label'])})"
+    lines.append(f"🔗 <b>Vitrine{label} :</b> {_link(shop['url'], shop['url'])}")
+    return "\n".join(lines)
 
 
 def _link(url: str, label: str) -> str:
     return f'<a href="{html.escape(url, quote=True)}">{html.escape(label)}</a>'
-
-
-def _is_raw_amazon(url: str) -> bool:
-    host = urllib.parse.urlparse(url).netloc.lower()
-    return any(part in host for part in ("amazon.", "amzn."))
-
-
-def affiliate_section(affiliate: Optional[Dict[str, Any]]) -> str:
-    """Bloc « Lien affilié prêt à partager » avec appels à l'action à copier (balises
-    <code>: copie en un toucher). Vide si aucun lien ne correspond."""
-    if not affiliate:
-        return ""
-    url = affiliate["url"]
-    safe_url = html.escape(url, quote=True)
-    lines = [f"🔗 <b>Lien affilié prêt à partager</b> — {html.escape(affiliate['label'])}",
-             _link(url, url)]
-    if affiliate.get("demo"):
-        lines.append("⚠️ Lien de démonstration: copiez affiliates.example.json en affiliates.json avec vos liens")
-    lines.append("📋 TikTok / Reels (le lien reste dans la bio): <code>Link in bio 🔗</code>")
-    if _is_raw_amazon(url):
-        lines.append("📋 Reddit / X: lien Amazon brut, à mettre dans votre vitrine, jamais en DM ni en commentaire")
-    else:
-        lines.append("📋 Reddit / X: d'abord une vraie réponse utile, puis "
-                     f"<code>I keep the links for this kind of product here: {safe_url}</code>")
-    lines.append("🚫 Jamais de lien Amazon brut en DM ou en commentaire: toujours la vitrine.")
-    return "\n".join(lines)
-
-
-def monetization_section(item: Dict[str, Any], with_type: bool = True) -> str:
-    """Fiche de monétisation (lot 3). Lignes vides omises (produits d'avant le lot 3).
-    with_type=False: le type est déjà affiché ailleurs (fiche tendance)."""
-    e = lambda key: html.escape(str(item.get(key) or "").strip())
-    fields = ((("Type", "opportunity_type"),) if with_type else ()) + (
-        ("Unit economics", "unit_economics"), ("Arbitrage CH/FR", "arbitrage_ch_fr"),
-        ("Action sous 48 h", "monetization_action_plan"))
-    lines = [f"💼 <b>{label} :</b> {e(key)}" for label, key in fields if e(key)]
-    script = [(label, e(key)) for label, key in (("Hook", "script_hook"), ("Démo", "script_demo"),
-                                                 ("CTA", "script_cta")) if e(key)]
-    if script:
-        lines.append("🎬 <b>Script 15 s prêt à tourner</b>")
-        lines += [f"{label} : <code>{text}</code>" for label, text in script]
-    return "\n".join(lines)
 
 
 def velocity_line(product: Dict[str, Any]) -> str:
@@ -155,46 +147,49 @@ def feedback_keyboard(product_id: Any) -> Dict[str, Any]:
                                  for text, verdict in FEEDBACK_BUTTONS]]}
 
 
+PRODUCT_BRAND_FIELDS = ["product_name", "exact_name", "search_keywords"]  # garde-fou marques protégées
+
+
 def format_product_message(product: Dict[str, Any], affiliate: Optional[Dict[str, Any]] = None) -> str:
-    """Fiche produit en HTML Telegram: tous les textes échappés, liens de sourcing encodés,
-    lien d'affiliation (si une règle ou la vitrine correspond) avant les liens de sourcing."""
-    e = lambda key: html.escape(str(product.get(key) or ""))
+    """Fiche produit courte en HTML Telegram (lisible sur mobile): tous les textes
+    échappés, liens encodés. Une seule ligne Risques, pack vidéo prêt à copier."""
+    e = lambda key: html.escape(" ".join(str(product.get(key) or "").split()))
     keywords: List[str] = [k for k in (product.get("search_keywords") or []) if str(k).strip()]
-    aliexpress = " · ".join(_link(aliexpress_url(k), k) for k in keywords) or "—"
-    amazon = " · ".join(_link(amazon_url(k), k) for k in keywords) or "—"
-    video = _link(product["url"], "Ouvrir la vidéo") if product.get("url") else "—"
+    lines = [f"🔥 <b>{html.escape(display_name(product))}</b> — {int(product.get('score') or 0)}/10",
+             f"🏷️ {e('opportunity_type') or 'Produit'} · {e('platform') or 'TikTok'}"]
+    velocity = velocity_line(product).strip()
+    if velocity:
+        lines.append(velocity)
+    if e("availability_detail"):
+        lines.append(f"🛒 <b>Disponibilité EU/CH :</b> {e('availability_detail')}")
+    if e("unit_economics"):
+        lines.append(f"💰 <b>Gain estimé :</b> {e('unit_economics')}")
+    lines.append(html.escape(guardrails.risk_line(product, PRODUCT_BRAND_FIELDS)))
+    lines.append(f"🔥 <b>Pourquoi maintenant :</b> {e('demand_proof')}")
+    lines += ["", pack_section(product, affiliate), ""]
+    if product.get("url"):
+        lines.append(f"🎬 <b>Vidéo source :</b> {_link(product['url'], 'Ouvrir la vidéo')}")
     check = verification_section(product.get("score"), keywords[0], keywords[0]) if keywords else ""
-    message = (
-        f"🔥 <b>Produit viral détecté</b> — {int(product.get('score') or 0)}/10\n"
-        f"{velocity_line(product)}\n"
-        f"<b>Produit :</b> {e('product_name')}\n"
-        f"<b>Preuve de demande :</b> {e('demand_proof')}\n"
-        f"<b>Marge :</b> {e('margin_potential')}\n"
-        f"<b>Angle marketing :</b> {e('marketing_angle')}\n"
-        f"<b>Accroche vidéo :</b> {e('video_hook')}\n"
-        f"<b>Risques :</b> {e('risks')}\n"
-        + (f"{html.escape(guardrails.price_warning(product))}\n" if guardrails.price_warning(product) else "")
-        + (f"\n{monetization_section(product)}\n" if monetization_section(product) else "")
-        + (f"\n{launchpad.kit_section(launchpad.decode_paths(product.get('launch_kit')))}\n"
-           if launchpad.decode_paths(product.get("launch_kit")) else "")
-        + f"\n🎬 <b>Vidéo source :</b> {video}\n"
-        + (f"\n{affiliate_section(affiliate)}\n" if affiliate else "")
-        + (f"\n{check}\n" if check else "")
-        + "\n"
-        + f"🔎 <b>Sourcing (ajouter le produit à votre vitrine) :</b>\n"
-        f"🛒 <b>AliExpress :</b> {aliexpress}\n"
-        f"📦 <b>Amazon :</b> {amazon}"
-    )
+    lines += [line for line in (check, publish_line()) if line]
+    kit = launchpad.kit_section(launchpad.decode_paths(product.get("launch_kit")))
+    if kit:
+        lines.append(kit)
+    message = "\n".join(lines)
     if len(message) > MAX_MESSAGE:
         message = message[:MAX_MESSAGE - 1] + "…"
     return message
 
 
-def _call(token: str, method: str, payload: Dict[str, Any], timeout: float) -> Optional[Dict[str, Any]]:
-    """Appel de l'API Bot. Corps JSON si « ok »: true, sinon None (avertissement sans token)."""
+def _call(token: str, method: str, payload: Dict[str, Any], timeout: float,
+          file: Optional[tuple] = None) -> Optional[Dict[str, Any]]:
+    """Appel de l'API Bot. Corps JSON si « ok »: true, sinon None (avertissement sans token).
+    file=(champ, nom, octets, type MIME): envoi multipart (pièce jointe), sinon JSON."""
+    if file:
+        data, content_type = _multipart(payload, file)
+    else:
+        data, content_type = json.dumps(payload).encode("utf-8"), "application/json"
     request = urllib.request.Request(TELEGRAM_BASE.format(token=token, method=method),
-                                     data=json.dumps(payload).encode("utf-8"), method="POST",
-                                     headers={"Content-Type": "application/json"})
+                                     data=data, method="POST", headers={"Content-Type": content_type})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             body = json.loads(response.read().decode("utf-8") or "{}")
@@ -209,6 +204,55 @@ def _call(token: str, method: str, payload: Dict[str, Any], timeout: float) -> O
         print(f"  ⚠️ Telegram: réponse refusée ({_redact(str(body.get('description', '?')), token)[:120]})")
         return None
     return body
+
+
+def _multipart(fields: Dict[str, Any], file: tuple) -> tuple:
+    """Corps multipart/form-data: champs texte puis le fichier."""
+    boundary = "radar-" + uuid.uuid4().hex
+    parts = []
+    for name, value in fields.items():
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
+                     .encode("utf-8"))
+    field, filename, content, mime = file
+    parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{filename}"\r\n'
+                 f"Content-Type: {mime}\r\n\r\n".encode("utf-8") + content + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+
+
+def send_audio(path: str, title: str, caption: str = "") -> bool:
+    """Envoie un MP3 en pièce jointe audio (sendAudio). True seulement si Telegram répond ok."""
+    token, chat_id = credentials()
+    if not token or not chat_id:
+        return False
+    try:
+        with open(path, "rb") as f:
+            content = f.read()
+    except OSError as e:
+        print(f"  ⚠️ Telegram: fichier audio illisible ({type(e).__name__})")
+        return False
+    fields = {"chat_id": chat_id, "title": title[:64], "performer": "Voix off", "caption": caption[:1024]}
+    return _call(token, "sendAudio", fields, AUDIO_TIMEOUT_SECS,
+                 file=("audio", os.path.basename(path), content, "audio/mpeg")) is not None
+
+
+def send_voice_over(item: Dict[str, Any], title: str) -> bool:
+    """Après une fiche >= VOICE_OVER_MIN_SCORE: voix off en MP3 (edge-tts, gratuit) en
+    pièce jointe. Synthèse impossible: une ligne dans le log, rien d'autre."""
+    if not config.VOICE_OVER_AUDIO or int(item.get("score") or 0) < config.VOICE_OVER_MIN_SCORE:
+        return False
+    text = voice_audio.voice_text(item)
+    if not text:
+        return False
+    with tempfile.TemporaryDirectory(prefix="radar-voix-") as directory:
+        path = os.path.join(directory, f"voix-off_{launchpad.slug(title)}.mp3")
+        if not voice_audio.synthesize(text, path):
+            print("  🔇 Voix off: synthèse audio indisponible, fiche envoyée sans audio")
+            return False
+        sent = send_audio(path, f"Voix off — {title}", "🎙️ Voix off prête à importer dans CapCut")
+    if sent:
+        print("  🎙️ Voix off MP3 envoyée")
+    return sent
 
 
 def send_message(text: str, reply_markup: Optional[Dict[str, Any]] = None) -> bool:
@@ -286,6 +330,7 @@ def notify_products(dry_run: bool = False) -> int:
         if send_message(format_product_message(product, affiliate), feedback_keyboard(product["id"])):
             database.mark_product_notified(product["id"])
             sent += 1
+            send_voice_over(product, display_name(product))
             print(f"  📢 Fiche envoyée: #{product['id']} {product['product_name'][:60]} ({product['score']}/10)")
     return sent
 
@@ -299,7 +344,7 @@ DEMO_PRODUCT = {
     "marketing_angle": "Avant/après d'un bureau en désordre rangé en 5 secondes.",
     "search_keywords": ["magnetic cable organizer", "desk cable clips", "cable management magnetic"],
     "video_hook": "Your desk will never look messy again",
-    "risks": "aucun (démonstration)",
+    "risks": "aucun",
     "opportunity_type": "Affiliation Rapide",
     "unit_economics": "Commission 3-5 % sur 15 $, soit 0,5-0,75 $ par vente (démonstration)",
     "arbitrage_ch_fr": "Produit simple, livrable en Suisse et en France, peu de vidéos francophones (hypothèse)",
@@ -307,6 +352,13 @@ DEMO_PRODUCT = {
     "script_hook": "Ton bureau ne sera plus jamais en désordre",
     "script_demo": "Avant/après: les câbles se clipsent sur l'aimant en 5 secondes",
     "script_cta": "Le lien affilié est dans ma bio #pub",
+    "exact_name": "Organiseur de câbles magnétique (DÉMO)",
+    "availability_eu": "Achetable EU/CH",
+    "availability_detail": "Amazon FR/DE, environ 15 CHF (démonstration)",
+    "screen_text": "Fini les câbles qui traînent",
+    "voice_over": "Regarde ce bureau. Les câbles se clipsent sur l'aimant en cinq secondes et ne tombent plus "
+                  "jamais derrière le meuble. Simple, propre, pas cher. Le lien affilié est dans ma bio.",
+    "post_caption": "Mon bureau rangé en 5 secondes #bureau #astuce #rangement #pub",
     "url": "https://www.tiktok.com/",
     "likes": 8000, "comment_count": 240, "comment_ratio": 0.03, "emerging": True,
 }
@@ -324,4 +376,6 @@ def send_test_card() -> bool:
     ok = send_message(format_product_message(DEMO_PRODUCT, affiliate), feedback_keyboard("demo"))
     print("✅ Fiche reçue par Telegram: vérifiez votre téléphone" if ok
           else "❌ Fiche non envoyée (voir l'avertissement ci-dessus)")
+    if ok:
+        send_voice_over(DEMO_PRODUCT, display_name(DEMO_PRODUCT))
     return ok

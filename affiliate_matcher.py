@@ -99,3 +99,12 @@ def match_affiliate(product: Dict[str, Any],
     if affiliates.get("default_showcase"):
         return {"url": affiliates["default_showcase"], "label": "Vitrine", "matched": None, "demo": demo}
     return None
+
+
+def storefront(affiliate: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Lien vitrine d'une fiche: le lien affilié trouvé dans affiliates.json, sinon
+    config.DEFAULT_STOREFRONT_URL (affiliates.json absent: les liens du modèle
+    affiliates.example.json ne sont que des exemples, jamais affichés)."""
+    if affiliate and not affiliate.get("demo") and _valid_url(affiliate.get("url")):
+        return {"url": affiliate["url"], "label": affiliate.get("label") or "Vitrine", "default": False}
+    return {"url": config.DEFAULT_STOREFRONT_URL, "label": "Vitrine", "default": True}

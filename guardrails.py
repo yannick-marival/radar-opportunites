@@ -12,9 +12,14 @@ ces règles ne dépendent pas de lui.
    liés: note plafonnée à config.GUARD_PERSON_MAX_SCORE (6). Heuristique: un nom de
    produit en 2 mots peut être pris pour une personne, ce qui ne coûte qu'un plafond.
 3. Prix estimé (montant le plus élevé du texte unit_economics) au-dessus de
-   config.IMPULSE_PRICE_MAX_USD en « Affiliation Rapide »: avertissement sur la fiche
-   (les achats impulsifs TikTok se font surtout entre 15 et 80 $). CHF, EUR et USD
-   comparés tels quels: ordre de grandeur seulement.
+   config.IMPULSE_PRICE_MAX_USD en « Affiliation Rapide »: frein affiché dans la ligne
+   Risques de la fiche (les achats impulsifs TikTok se font surtout entre 15 et 80 $).
+   CHF, EUR et USD comparés tels quels: ordre de grandeur seulement.
+4. Disponibilité « US uniquement » (précommande, édition limitée ou vente réservée aux
+   États-Unis, non affiliable en Europe): note plafonnée à config.GUARD_US_ONLY_MAX_SCORE (6).
+
+risk_line() fusionne tout en UNE ligne pour la fiche: « ✅ Risques : Aucun blocage… »
+seulement si rien ne bloque ET que le produit est déclaré achetable en Europe/Suisse.
 """
 import re
 import unicodedata
@@ -24,6 +29,11 @@ import config
 import price_probe
 
 TYPE_AFFILIATION = "Affiliation Rapide"
+AVAILABLE_EU = "Achetable EU/CH"
+US_ONLY = "US uniquement"
+US_ONLY_REASON = "Disponible aux États-Unis uniquement (précommande ou édition limitée non affiliable en Europe)"
+NO_BLOCKER = "✅ Risques : Aucun blocage (achetable EU/CH, sans marque protégée)"
+_NO_RISK = ("", "aucun", "none", "aucun risque")
 
 # Sortie produit explicite (anglais, français, allemand: sujets CH et US)
 _RELEASE_RE = re.compile(
@@ -67,10 +77,14 @@ def release_signal(text: str) -> bool:
     return bool(_RELEASE_RE.search(str(text or "")))
 
 
+def _no_risk(text: str) -> bool:
+    return str(text or "").strip().rstrip(".").strip().lower() in _NO_RISK
+
+
 def _cap(analysis: Dict[str, Any], limit: int, reason: str) -> bool:
     """Plafonne la note et ajoute la raison aux risques. True si la note a baissé."""
     risks = str(analysis.get("risks") or "").strip()
-    if risks.lower() in ("", "aucun", "aucun.", "none"):
+    if _no_risk(risks):
         risks = ""
     analysis["risks"] = f"{reason}. {risks}".strip() if risks else f"{reason}."
     if int(analysis.get("score") or 0) > limit:
@@ -103,6 +117,14 @@ def check_person_topic(analysis: Dict[str, Any], title: str, context: str) -> bo
     return True
 
 
+def check_availability(analysis: Dict[str, Any]) -> bool:
+    """Règle 4: « US uniquement » -> note plafonnée, raison ajoutée aux risques."""
+    if analysis.get("availability_eu") != US_ONLY:
+        return False
+    _cap(analysis, config.GUARD_US_ONLY_MAX_SCORE, US_ONLY_REASON)
+    return True
+
+
 def estimated_price(unit_economics: str) -> Optional[float]:
     """Montant le plus élevé (CHF, EUR ou USD) du texte unit_economics, ou None."""
     prices = price_probe.extract_prices(unit_economics or "")
@@ -110,11 +132,36 @@ def estimated_price(unit_economics: str) -> Optional[float]:
 
 
 def price_warning(item: Dict[str, Any]) -> str:
-    """Règle 3: ligne d'avertissement pour la fiche Telegram (texte brut), ou ""."""
+    """Règle 3: frein « prix » (texte brut) pour la ligne Risques, ou ""."""
     if item.get("opportunity_type") != TYPE_AFFILIATION:
         return ""
     price = estimated_price(str(item.get("unit_economics") or ""))
     if price is None or price <= config.IMPULSE_PRICE_MAX_USD:
         return ""
-    return (f"⚠️ Prix estimé ≈ {price:.0f} $ : au-dessus de {config.IMPULSE_PRICE_MAX_USD:.0f} $, hors de la "
-            f"zone d'achat impulsif TikTok ({config.IMPULSE_PRICE_RANGE_USD}), conversion probablement faible")
+    return (f"prix estimé ≈ {price:.0f} $, au-dessus de {config.IMPULSE_PRICE_MAX_USD:.0f} $ "
+            f"(achat impulsif TikTok : {config.IMPULSE_PRICE_RANGE_USD})")
+
+
+def risk_line(item: Dict[str, Any], brand_fields: Iterable[str]) -> str:
+    """UNE ligne Risques pour la fiche (texte brut): tous les freins séparés par « · »,
+    ou NO_BLOCKER si rien ne bloque et que le produit est achetable en Europe/Suisse."""
+    blockers: List[str] = []
+    risks = " ".join(str(item.get("risks") or "").split())
+    if not _no_risk(risks):
+        blockers.append(risks.rstrip("."))
+    texts: List[str] = []
+    for field in brand_fields:
+        value = item.get(field)
+        texts += [str(v) for v in value] if isinstance(value, list) else [str(value or "")]
+    brand = protected_brand(texts)
+    if brand and brand not in risks:                       # ancienne fiche, avant les garde-fous
+        blockers.append(f"marque protégée ({brand})")
+    price = price_warning(item)
+    if price:
+        blockers.append(price)
+    availability = item.get("availability_eu")
+    if availability == US_ONLY and "États-Unis uniquement" not in risks:
+        blockers.append("disponible aux États-Unis uniquement")
+    elif availability != AVAILABLE_EU and availability != US_ONLY:
+        blockers.append("disponibilité EU/CH non vérifiée")
+    return "⚠️ Risques : " + " · ".join(blockers) if blockers else NO_BLOCKER

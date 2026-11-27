@@ -120,7 +120,7 @@ def test_price_warning(kind, economics, warned):
     text = guardrails.price_warning({"opportunity_type": kind, "unit_economics": economics})
     assert bool(text) is warned
     if warned:
-        assert text.startswith("⚠️ Prix estimé ≈ 800 $ : au-dessus de 150 $")
+        assert text.startswith("prix estimé ≈ 800 $, au-dessus de 150 $")
         assert "15-80 $" in text
 
 
@@ -133,14 +133,16 @@ def test_trend_card_shows_the_price_warning():
              "url": "", "title": "t", "points": 0, "comments": 0, "arbitrage": trends.ARBITRAGE_UNKNOWN,
              "suggest_counts": {}, "unit_economics": "Commission 5 % sur 800 $ ≈ 40 $"}
     card = trends.format_trend_message(trend)
-    assert "⚠️ Prix estimé ≈ 800 $" in card and card.index("⚠️ Prix estimé") > card.index("🔑")
-    assert "Prix estimé" not in trends.format_trend_message({**trend, "unit_economics": "sur 40 $"})
+    risk = [line for line in card.split("\n") if "Risques" in line]
+    assert len(risk) == 1 and risk[0].startswith("⚠️ Risques : ") and "prix estimé ≈ 800 $" in risk[0]
+    assert "prix estimé" not in trends.format_trend_message({**trend, "unit_economics": "sur 40 $"})
 
 
 def test_product_card_shows_the_price_warning():
     card = ecommerce_telegram.format_product_message(
         _product(opportunity_type="Affiliation Rapide", unit_economics="Commission 4 % sur 300 $"))
-    assert "⚠️ Prix estimé ≈ 300 $" in card and card.index("Risques") < card.index("Prix estimé")
+    risk = [line for line in card.split("\n") if "Risques" in line]
+    assert len(risk) == 1 and "prix estimé ≈ 300 $" in risk[0]
 
 
 # --- Passages complets ---------------------------------------------------------------
@@ -184,4 +186,4 @@ def test_ecommerce_pass_caps_a_branded_product(monkeypatch, apify, telegram):
         row = dict(conn.execute("SELECT score, risks FROM ecommerce_products").fetchone())
     assert row["score"] == 6 and row["risks"].startswith("Marque ou licence protégée (Disney)")
     sends = [r for r in sent.requests if r["url"].endswith("/sendMessage")]
-    assert not [r for r in sends if "Produit viral" in r["body"].get("text", "")]
+    assert not [r for r in sends if "Organiseur" in r["body"].get("text", "")]     # 6/10: aucune fiche

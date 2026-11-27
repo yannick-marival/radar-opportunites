@@ -70,6 +70,10 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "LAUNCH_MIN_SCORE", 11)
     # Recherche de prix DuckDuckGo désactivée sauf dans les tests qui la réactivent
     monkeypatch.setattr(config, "PRICE_LOOKUP", False)
+    # Voix off MP3 (edge-tts, réseau) désactivée sauf dans les tests qui la réactivent
+    monkeypatch.setattr(config, "VOICE_OVER_AUDIO", False)
+    # Vitrine par défaut fictive: jamais le vrai lien personnel dans les tests
+    monkeypatch.setattr(config, "DEFAULT_STOREFRONT_URL", "https://beacons.ai/test-vitrine")
     # Jamais les vrais liens d'affiliation personnels: affiliates.json absent, modèle commité
     monkeypatch.setattr(config, "AFFILIATES_PATH", str(tmp_path / "affiliates.json"))
     monkeypatch.setattr(config, "AFFILIATES_EXAMPLE_PATH", os.path.join(ROOT, "affiliates.example.json"))

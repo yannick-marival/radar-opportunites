@@ -18,6 +18,9 @@ _thread_local = threading.local()
 MONETIZATION_KEYS = ("opportunity_type", "unit_economics", "arbitrage_ch_fr", "monetization_action_plan",
                      "script_hook", "script_demo", "script_cta")
 MONETIZATION_COLUMNS = tuple(f"{key} TEXT NOT NULL DEFAULT ''" for key in MONETIZATION_KEYS)
+# Pack de publication (lot 6): vide pour les lignes plus anciennes
+PACK_KEYS = ("exact_name", "availability_eu", "availability_detail", "screen_text", "voice_over", "post_caption")
+PACK_COLUMNS = tuple(f"{key} TEXT NOT NULL DEFAULT ''" for key in PACK_KEYS)
 # Kit de lancement (lot 4): liste JSON des fichiers générés dans launches/
 LAUNCH_COLUMN = "launch_kit TEXT NOT NULL DEFAULT '[]'"
 
@@ -178,7 +181,8 @@ def init_database():
         for column in ("notified_at DATETIME", "category TEXT NOT NULL DEFAULT ''",
                        "likes INTEGER", "comment_count INTEGER", "comment_ratio REAL",
                        "emerging INTEGER NOT NULL DEFAULT 0",
-                       "feedback TEXT", "feedback_at DATETIME", *MONETIZATION_COLUMNS, LAUNCH_COLUMN):
+                       "feedback TEXT", "feedback_at DATETIME", *MONETIZATION_COLUMNS, LAUNCH_COLUMN,
+                       *PACK_COLUMNS):
             try:
                 conn.execute(f"ALTER TABLE ecommerce_products ADD COLUMN {column}")
             except sqlite3.OperationalError:
@@ -212,7 +216,7 @@ def init_database():
             )
         """)
 
-        for column in (*MONETIZATION_COLUMNS, LAUNCH_COLUMN):
+        for column in (*MONETIZATION_COLUMNS, LAUNCH_COLUMN, *PACK_COLUMNS):
             if column.startswith("opportunity_type"):
                 continue  # déjà dans le schéma de trends
             try:
@@ -477,9 +481,9 @@ def insert_product(product: Dict[str, Any]) -> Optional[int]:
                 demand_proof, margin_potential, marketing_angle, search_keywords, video_hook, risks,
                 category, likes, comment_count, comment_ratio, emerging,
                 opportunity_type, unit_economics, arbitrage_ch_fr, monetization_action_plan,
-                script_hook, script_demo, script_cta
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
+                script_hook, script_demo, script_cta, {pack}
+            ) VALUES ({marks})
+        """.format(pack=", ".join(PACK_KEYS), marks=", ".join(["?"] * (25 + len(PACK_KEYS)))), (
             product["external_id"], product["platform"], product["url"], product["caption"],
             product["buy_signals"], product["score"], product["product_name"], product["demand_proof"],
             product["margin_potential"], product["marketing_angle"],
@@ -487,6 +491,7 @@ def insert_product(product: Dict[str, Any]) -> Optional[int]:
             product["risks"], product.get("category") or "", product.get("likes"),
             product.get("comment_count"), product.get("comment_ratio"), int(bool(product.get("emerging"))),
             *(product.get(key) or "" for key in MONETIZATION_KEYS),
+            *(product.get(key) or "" for key in PACK_KEYS),
         ))
         conn.commit()
         return cursor.lastrowid
@@ -564,13 +569,14 @@ def insert_trend(trend: Dict[str, Any]) -> Optional[int]:
                 INSERT INTO trends (external_id, source, community, kind, url, title, points, comments, score,
                                     opportunity_type, name, keyword, keyword_fr, demand_signal, risks, arbitrage,
                                     suggest_counts, unit_economics, arbitrage_ch_fr, monetization_action_plan,
-                                    script_hook, script_demo, script_cta)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (trend["external_id"], trend["source"], trend["community"], trend["kind"], trend["url"],
+                                    script_hook, script_demo, script_cta, {pack})
+                VALUES ({marks})
+            """.format(pack=", ".join(PACK_KEYS), marks=", ".join(["?"] * (23 + len(PACK_KEYS)))), (trend["external_id"], trend["source"], trend["community"], trend["kind"], trend["url"],
                   trend["title"], trend["points"], trend["comments"], trend["score"], trend["opportunity_type"],
                   trend["name"], trend["keyword"], trend["keyword_fr"], trend["demand_signal"], trend["risks"], trend["arbitrage"],
                   json.dumps(trend.get("suggest_counts") or {}),
-                  *(trend.get(key) or "" for key in MONETIZATION_KEYS[1:])))
+                  *(trend.get(key) or "" for key in MONETIZATION_KEYS[1:]),
+                  *(trend.get(key) or "" for key in PACK_KEYS)))
         except sqlite3.IntegrityError:
             return None
         conn.commit()

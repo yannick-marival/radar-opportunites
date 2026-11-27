@@ -29,6 +29,12 @@ ANALYSIS = {"score": 8, "opportunity_type": "Affiliation Rapide", "name": "Poêl
             "monetization_action_plan": "Ajouter la poêle à la vitrine Beacons et publier la vidéo du script"}
 SCRIPT = {"hook": "Cette poêle a 20 ans et elle est comme neuve", "demonstration": "Un œuf glisse sans huile",
           "cta": "Le lien affilié est dans ma bio #pub"}
+PACK = {"exact_name": "Lodge cast iron skillet 26 cm", "availability_eu": "Achetable EU/CH",
+        "availability_detail": "Amazon FR/DE, environ 40 CHF (estimation)", "screen_text": "Cette poêle a 20 ans",
+        "voice_over": "Cette poêle a vingt ans et elle est comme neuve. L'œuf glisse sans huile, puis elle passe "
+                      "au four. Elle durera plus longtemps que toi. Le lien affilié est dans ma bio.",
+        "post_caption": "La poêle qui ne meurt jamais #cuisine #astuce #pub"}
+ANALYSIS = {**ANALYSIS, **PACK}
 ANALYSIS_RAW = {**ANALYSIS, "ready_to_post_script": SCRIPT}
 ANALYSIS = {**ANALYSIS, "script_hook": SCRIPT["hook"], "script_demo": SCRIPT["demonstration"],
             "script_cta": SCRIPT["cta"]}
@@ -580,12 +586,14 @@ def _trend(**extra):
 
 
 def test_trend_message_is_escaped_and_states_the_indicator_limit():
-    text = trends.format_trend_message(_trend(name="Pan <script>", risks="a & b"))
-    assert "📈 <b>Pan &lt;script&gt;</b> — 8/10" in text and "a &amp; b" in text
-    assert "🗺️ Vierge en CH/FR (indice) (suggestions US 8, CH 0, FR 0)" in text
+    text = trends.format_trend_message(_trend(name="Pan <script>", exact_name="", risks="a & b"))
+    assert "📈 <b>Pan &lt;script&gt;</b> — 8/10" in text and "⚠️ Risques : a &amp; b" in text
+    assert ("🗺️ Vierge en CH/FR (indice) (suggestions Google US 8 · CH 0 · FR 0, pas un volume de recherche)"
+            in text)
     assert '<a href="https://www.reddit.com/r/x/comments/abc/">Voir la discussion</a>' in text
-    assert "🔑 <code>cast iron skillet</code> · <code>poêle en fonte</code>" in text
-    assert "pas un volume de recherche" in text
+    assert "SearchText=cast+iron+skillet" in text and "q=po%C3%AAle+en+fonte" in text
+    assert "📈 <b>Lodge cast iron skillet 26 cm</b>" in trends.format_trend_message(_trend())
+    assert "suggestions" not in trends.format_trend_message(_trend(suggest_counts={}))
     unsafe = trends.format_trend_message(_trend(url="javascript:alert(1)"))
     assert "javascript" not in unsafe and "Voir la discussion" not in unsafe
 

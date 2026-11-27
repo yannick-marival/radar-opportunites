@@ -114,7 +114,7 @@ def test_affiliation_kit_file(isolated):
     paths = launchpad.write_kit(ITEM, _kit(TYPE_AFFILIATION), AFFILIATE, today=TODAY)
     assert paths == [os.path.join(config.LAUNCHES_DIR, "2026-11-25_poele-en-fonte_affiliation.md")]
     text = open(os.path.join(config.LAUNCHES_DIR, "2026-11-25_poele-en-fonte_affiliation.md"), encoding="utf-8").read()
-    assert "Lien affilié à mettre en bio : https://beacons.ai/moi#cuisine" in text
+    assert "Lien vitrine à mettre en bio : https://beacons.ai/moi#cuisine\n" in text
     assert "https://www.amazon.com/s?k=cast+iron+skillet" in text
     assert text.count("## Script ") == 3 and "FR : #demo #astuce #maison" in text
     assert "jamais de lien Amazon brut en DM" in text
@@ -272,7 +272,7 @@ def test_generate_json_gives_up_after_two_invalid_answers_and_respects_the_cap(m
 
 def test_kit_section_and_paths():
     text = launchpad.kit_section(["launches/a_mvp_prompt.md", "launches/a_waitlist.html", "launches/<b>_ads.md"])
-    assert text.startswith("🚀 <b>Kit de lancement généré</b>")
+    assert text.startswith("📁 <b>Kit complet :</b>")
     assert '<code>claude "$(cat launches/a_mvp_prompt.md)"</code>' in text
     assert "Ouvrir dans le navigateur : <code>launches/a_waitlist.html</code>" in text
     assert "<code>launches/&lt;b&gt;_ads.md</code>" in text
@@ -320,7 +320,7 @@ def test_trends_pass_writes_the_kit_and_mentions_it_on_telegram(kits_on, monkeyp
     with database.get_db() as conn:
         stored = json.loads(conn.execute("SELECT launch_kit FROM trends").fetchone()["launch_kit"])
     assert stored[0].endswith(files[0])
-    assert "🚀 <b>Kit de lancement généré</b>" in telegram.texts[0] and files[0] in telegram.texts[0]
+    assert "📁 <b>Kit complet :</b>" in telegram.texts[0] and files[0] in telegram.texts[0]
 
 
 def test_ecommerce_pass_writes_the_kit(kits_on, monkeypatch):
@@ -376,4 +376,5 @@ def test_product_card_shows_the_kit():
     product = {**ecommerce_telegram.DEMO_PRODUCT, "launch_kit": json.dumps(["launches/x_shop.html"])}
     text = ecommerce_telegram.format_product_message(product)
     assert "Ouvrir dans le navigateur : <code>launches/x_shop.html</code>" in text
-    assert "Kit de lancement" not in ecommerce_telegram.format_product_message(ecommerce_telegram.DEMO_PRODUCT)
+    assert "Kit complet" in text
+    assert "Kit complet" not in ecommerce_telegram.format_product_message(ecommerce_telegram.DEMO_PRODUCT)

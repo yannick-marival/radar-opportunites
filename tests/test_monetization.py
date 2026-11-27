@@ -151,26 +151,24 @@ def test_old_databases_get_empty_monetization_columns(isolated):
 def test_product_card_shows_the_escaped_monetization_kit():
     product = {**_product_row(), **parse_product(json.dumps(PRODUCT)), "unit_economics": "Vente <30> CHF & plus"}
     text = ecommerce_telegram.format_product_message(product)
-    assert "💼 <b>Type :</b> Affiliation Rapide" in text
-    assert "💼 <b>Unit economics :</b> Vente &lt;30&gt; CHF &amp; plus" in text
-    assert "💼 <b>Arbitrage CH/FR :</b> Livrable en Suisse" in text
-    assert "💼 <b>Action sous 48 h :</b> Ajouter le produit" in text
-    assert "🎬 <b>Script 15 s prêt à tourner</b>\nHook : <code>Ton bureau ne sera plus jamais en désordre</code>" in text
-    assert "CTA : <code>Le lien affilié est dans ma bio #pub</code>" in text
-    assert text.index("Script 15 s") < text.index("Vidéo source")
+    assert "🏷️ Affiliation Rapide · TikTok" in text
+    assert "💰 <b>Gain estimé :</b> Vente &lt;30&gt; CHF &amp; plus" in text
+    assert "🎬 <b>PACK VIDÉO PRÊT À PUBLIER (15 s)</b>" in text
+    assert text.index("PACK VIDÉO") < text.index("Vidéo source")
 
 
 def test_old_product_card_has_no_empty_kit_lines():
     product = {**_product_row(), **{key: "" for key in database.MONETIZATION_KEYS}}
     text = ecommerce_telegram.format_product_message(product)
-    assert "💼" not in text and "Script 15 s" not in text
-    assert ecommerce_telegram.monetization_section({"unit_economics": "  "}) == ""
+    assert "💼" not in text and "Gain estimé" not in text
+    assert "Texte écran" not in text and "Voix off" not in text and "Légende" not in text
+    assert "🔗 <b>Vitrine :</b>" in text                       # la vitrine reste toujours
 
 
 def test_demo_card_shows_the_kit():
     text = ecommerce_telegram.format_product_message(ecommerce_telegram.DEMO_PRODUCT,
                                                       ecommerce_telegram.DEMO_AFFILIATE)
-    assert "Script 15 s prêt à tourner" in text and "#pub" in text
+    assert "PACK VIDÉO PRÊT À PUBLIER" in text and "#pub</code>" in text
 
 
 def test_trend_card_has_the_kit_and_the_matched_affiliate_link():
@@ -182,11 +180,10 @@ def test_trend_card_has_the_kit_and_the_matched_affiliate_link():
     affiliate = trends.trend_affiliate(trend)                  # affiliates.example.json (démo) en test
     assert affiliate["label"] == "Accessoires Auto" and affiliate["matched"] == "car"
     text = trends.format_trend_message(trend, affiliate)
-    assert "💼 <b>Unit economics :</b>" in text and "🎬 <b>Script 15 s prêt à tourner</b>" in text
-    assert "💼 <b>Type :</b>" not in text                       # déjà sur la ligne 🏷️
-    assert "🔗 <b>Lien affilié prêt à partager</b> — Accessoires Auto" in text
-    assert "Lien de démonstration" in text
-    assert text.index("Script 15 s") < text.index("Lien affilié") < text.index("Voir la discussion")
+    assert "💰 <b>Gain estimé :</b>" in text and "🎬 <b>PACK VIDÉO PRÊT À PUBLIER (15 s)</b>" in text
+    assert "🏷️ E-commerce Physique" in text
+    assert "🔗 <b>Vitrine :</b>" in text and "beacons.ai/test-vitrine" in text   # lien démo jamais affiché
+    assert text.index("PACK VIDÉO") < text.index("Vitrine") < text.index("Voir la discussion")
 
 
 def test_trend_affiliate_falls_back_to_the_showcase():
@@ -200,7 +197,8 @@ def test_trend_card_without_affiliate_or_kit():
              "comments": 1, "arbitrage": "a", "demand_signal": "d", "keyword": "k", "keyword_fr": "k", "risks": "r",
              "url": "https://x"}
     text = trends.format_trend_message(trend)
-    assert "Lien affilié" not in text and "💼" not in text
+    assert "🔗 <b>Vitrine :</b>" in text and "beacons.ai/test-vitrine" in text
+    assert "Gain estimé" not in text and "Kit complet" not in text and "Voix off" not in text
 
 
 def test_notify_trends_sends_the_affiliate_block(monkeypatch):
@@ -212,4 +210,22 @@ def test_notify_trends_sends_the_affiliate_block(monkeypatch):
     sent = []
     monkeypatch.setattr(ecommerce_telegram, "send_message", lambda text, reply_markup=None: sent.append(text) or True)
     assert trends.notify_trends() == 1
-    assert "Lien affilié prêt à partager" in sent[0] and "Script 15 s" in sent[0]
+    assert "🔗 <b>Vitrine :</b>" in sent[0] and "PACK VIDÉO" in sent[0]
+
+
+def test_notify_trends_uses_the_matching_affiliate_rule(monkeypatch):
+    """Le lien vient de la règle affiliates.json qui correspond, pas de la vitrine par défaut."""
+    with open(config.AFFILIATES_PATH, "w", encoding="utf-8") as f:
+        json.dump({"default_showcase": "https://beacons.ai/moi",
+                   "rules": [{"keywords": ["invoice"], "label": "Outils factures",
+                              "url": "https://beacons.ai/moi#factures"}]}, f)
+    database.init_database()
+    database.insert_trend({**parse_trend(json.dumps(TREND)), "external_id": "hn:2", "source": "Hacker News",
+                           "community": "Ask HN", "kind": "saas", "url": "https://news.ycombinator.com/item?id=2",
+                           "title": "t", "points": 50, "comments": 4, "arbitrage": trends.ARBITRAGE_VIRGIN,
+                           "suggest_counts": {}})
+    sent = []
+    monkeypatch.setattr(ecommerce_telegram, "send_message", lambda text, reply_markup=None: sent.append(text) or True)
+    assert trends.notify_trends() == 1
+    assert "https://beacons.ai/moi#factures" in sent[0]
+    assert "beacons.ai/test-vitrine" not in sent[0]

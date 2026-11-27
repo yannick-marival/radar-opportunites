@@ -48,12 +48,12 @@ def test_sponsor_markers_default():
 
 def test_verification_links_are_url_encoded_and_target_switzerland():
     section = ecommerce_telegram.verification_section(7, "poêle en fonte & co", "cast iron skillet")
-    assert section.startswith("✅ <b>Vérifier en 1 clic</b>")
+    assert section.startswith("🔍 <b>Vérifier en 1 clic :</b> ") and "\n" not in section
     assert ('href="https://www.facebook.com/ads/library/?active_status=active&amp;ad_type=all&amp;country=CH'
             '&amp;media_type=all&amp;q=po%C3%AAle+en+fonte+%26+co&amp;search_type=keyword_unordered"') in section
     assert 'href="https://trends.google.com/trends/explore?geo=CH&amp;q=po%C3%AAle+en+fonte+%26+co"' in section
     assert 'href="https://www.aliexpress.com/wholesale?SearchText=cast+iron+skillet"' in section
-    assert "Meta Ad Library CH « poêle en fonte &amp; co »" in section      # libellé échappé
+    assert ">Meta Ads CH</a> · <a" in section and ">AliExpress</a>" in section
 
 
 @pytest.mark.parametrize("score, keyword, shown", [(7, "lamp", True), (10, "lamp", True), (6, "lamp", False),
@@ -70,7 +70,7 @@ def test_product_card_has_the_links_after_the_affiliate_block():
     product = _product(score=8, search_keywords=["magnetic cable organizer", "b", "c"])
     affiliate = {"url": "https://beacons.ai/moi#tech", "label": "Tech"}
     card = ecommerce_telegram.format_product_message(product, affiliate)
-    assert card.index("Lien affilié") < card.index("Vérifier en 1 clic") < card.index("Sourcing")
+    assert card.index("Vitrine") < card.index("Vérifier en 1 clic") < card.index("Publier :")
     assert "country=CH&amp;media_type=all&amp;q=magnetic+cable+organizer" in card
     assert "Vérifier en 1 clic" not in ecommerce_telegram.format_product_message(_product(score=6))
 

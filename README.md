@@ -135,7 +135,22 @@ Sans appel LLM supplémentaire :
 - **Garde-fous en code** (`guardrails.py`), appliqués après l'analyse IA et avant le stockage, donc avant le kit de lancement et l'envoi Telegram ; ils ne dépendent pas du LLM :
   - **Marque ou licence protégée** (`PROTECTED_BRANDS`, défaut : Disney, Marvel, Spider-Man, Nintendo, Pokémon, Apple, iPhone, Lego, Barbie, GTA, Nike…) dans le nom ou les mots-clés d'une fiche : note plafonnée à **6/10** (jamais envoyée, pas de kit) et risque « revendeur officiel ou programme d'affiliation de la marque uniquement ». Sans casse ni accents, tirets et espaces ignorés (« Spider-Man », « spider man », « spiderman »), mot entier seulement. Une vraie affiliation officielle (ex. programme Amazon sur un produit sous licence) est donc écartée elle aussi : c'est voulu.
   - **Sujet Google Trends qui ressemble à un nom de personne** (2 à 4 mots faits de lettres seulement, sauf événements commerciaux comme Black Friday, Cyber Monday, Noël, soldes) **sans sortie produit explicite** (release, launch, pre-order, now available, collection, merch, edition, sortie, lancement, précommande, disponible, erscheint… dans le sujet ou les titres d'actualité liés) : note plafonnée à **6/10**. C'est une heuristique : un produit au nom de deux mots peut être pris pour une personne, ce qui ne coûte qu'un plafond.
-  - **Prix estimé au-dessus de 150 $** (`IMPULSE_PRICE_MAX_USD`) en « Affiliation Rapide » : avertissement sur la fiche, les achats impulsifs TikTok se faisant surtout entre 15 et 80 $. Le prix estimé est le montant le plus élevé du texte `unit_economics` ; CHF, EUR et USD comparés tels quels (ordre de grandeur).
+  - **Prix estimé au-dessus de 150 $** (`IMPULSE_PRICE_MAX_USD`) en « Affiliation Rapide » : frein affiché dans la ligne Risques, les achats impulsifs TikTok se faisant surtout entre 15 et 80 $. Le prix estimé est le montant le plus élevé du texte `unit_economics` ; CHF, EUR et USD comparés tels quels (ordre de grandeur).
+  - **Disponible aux États-Unis uniquement** (`availability_eu` = « US uniquement » : précommande, édition limitée ou vente réservée aux États-Unis, non affiliable depuis l'Europe) : note plafonnée à **6/10** (`GUARD_US_ONLY_MAX_SCORE`).
+  - **Une seule ligne Risques** sur la fiche : tous les freins séparés par « · » (risques du modèle, marque protégée, prix, disponibilité). « ✅ Risques : Aucun blocage » seulement si rien ne bloque **et** que le produit est déclaré « Achetable EU/CH » ; disponibilité inconnue = frein « disponibilité EU/CH non vérifiée ».
+
+### Pack de publication et voix off MP3 (--ecommerce et --trends)
+
+Fiche Telegram courte, lisible sur mobile : nom exact (marque d'origine si la source la montre, sinon nom générique), note, type, disponibilité EU/CH, gain estimé, ligne Risques, « Pourquoi maintenant », puis le **pack vidéo prêt à publier** (en `<code>`, copie d'un toucher) :
+
+- `screen_text` : texte écran des 3 premières secondes (6 mots au plus, coupé en code) ;
+- `voice_over` : voix off de 15 s (35 à 45 mots), à lire telle quelle ;
+- `post_caption` : légende avec 3 à 5 hashtags, `#pub` ajouté en code s'il manque ;
+- **vitrine** : le lien trouvé dans `affiliates.json`, sinon `DEFAULT_STOREFRONT_URL` (les liens de démonstration de `affiliates.example.json` ne sont jamais affichés).
+
+Suivent la source, une ligne « Vérifier en 1 clic », une ligne « Publier » (CapCut, TikTok Studio, YouTube Studio) et le kit éventuel. Les champs du pack sont facultatifs dans le schéma : une ancienne fiche (ou un oubli du modèle) se rabat sur le script (`script_hook`, `script_cta`). Aucune URL ni Markdown accepté dans le pack.
+
+**Voix off MP3** : après chaque fiche notée ≥ `VOICE_OVER_MIN_SCORE` (7) et envoyée, la voix off est synthétisée gratuitement avec **edge-tts** (voix `TTS_VOICE`, défaut `fr-FR-HenriNeural`, sans clé ni compte ; seul le texte de la voix off part vers le service de lecture à voix haute de Microsoft Edge) et envoyée en pièce jointe audio (`sendAudio`), prête à importer dans CapCut. Bibliothèque absente, réseau coupé ou délai dépassé (`TTS_TIMEOUT_SECS`, 60 s) : la fiche part sans audio, une ligne dans le log. `VOICE_OVER_AUDIO=false` pour désactiver. `--test-telegram` envoie aussi la voix off de la fiche de démonstration.
 
 ### Fiche de monétisation (--ecommerce et --trends)
 
@@ -148,7 +163,7 @@ Chaque analyse du QUALIFIER, produit TikTok comme tendance, ajoute en JSON stric
 
 Garde-fous du schéma : texte brut (pas de `**` ni de ` ``` `), **aucune URL dans le script** (le lien vient de `affiliate_matcher`, jamais du LLM), et pour une `Affiliation Rapide` le `cta` doit **signaler le lien affilié** (« affilié », `#pub`, `#ad`, « publicité » ou « partenariat ») : la publicité doit être identifiable. Une réponse qui ne respecte pas ces règles est refusée (un nouvel essai, puis fournisseur suivant).
 
-La fiche Telegram affiche ces champs (texte échappé, script en `<code>` pour le copier d'un toucher) avant la source. La fiche tendance ajoute le **lien affilié prêt à partager** trouvé par `affiliate_matcher` (nom, type et mots-clés de la tendance ; sinon la vitrine `default_showcase`). Les lignes analysées avant ce lot ont ces colonnes vides : la fiche les omet.
+La fiche Telegram affiche le type et le gain estimé (`unit_economics`) ; le script sert de repli au pack vidéo (voir plus haut) et reste complet dans le kit de lancement. Le lien vitrine vient de `affiliate_matcher` (nom, type et mots-clés ; sinon `default_showcase`, sinon `DEFAULT_STOREFRONT_URL`). Les lignes analysées avant ce lot ont ces colonnes vides : la fiche les omet.
 
 ### Usine de lancement : kits prêts à déployer dans launches/
 
@@ -230,7 +245,8 @@ radar-opportunites/
 ├── trends.py              # Tendances gratuites (--trends): Reddit OAuth, Hacker News, Product Hunt, Google News, Google Trends, Google Suggest
 ├── launchpad.py           # Kits de lancement (launches/, ignoré par git)
 ├── price_probe.py         # Prix réels constatés (DuckDuckGo) pour unit_economics
-├── guardrails.py          # Garde-fous en code: marques protégées, noms de personnes, prix > 150 $
+├── guardrails.py          # Garde-fous en code: marques protégées, noms de personnes, prix > 150 $, US uniquement
+├── voice_audio.py         # Voix off MP3 gratuite (edge-tts) jointe aux fiches >= 7/10
 ├── schedule_gate.py       # Aiguillage du workflow GitHub Actions (heure de Zurich)
 ├── encrypt_db.py          # Chiffrement de leads.db pour la branche data
 ├── affiliates.example.json # Modèle de règles d'affiliation
