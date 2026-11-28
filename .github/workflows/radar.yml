@@ -1,4 +1,6 @@
 name: 🎯 Radar d'Opportunités Auto
+# Nom lu par schedule_gate.py (anti-doublon): « manuel <mode> » pour un lancement manuel.
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('manuel {0}', inputs.mode) || format('planifié {0}', github.event.schedule) }}
 
 on:
   schedule:
@@ -21,9 +23,11 @@ on:
         options: [trends, ecommerce, weekly-report, radar]
         default: trends
 
-# Écriture limitée au dépôt: push de leads.db.encrypted sur la branche data
+# Écriture limitée au dépôt: push de leads.db.encrypted sur la branche data.
+# Lecture des Actions: schedule_gate.py cherche les lancements manuels du jour.
 permissions:
   contents: write
+  actions: read
 
 # Empêche les exécutions parallèles sur la même base de données
 concurrency:
@@ -45,6 +49,7 @@ jobs:
         env:
           SCHEDULE: ${{ github.event.schedule }}
           REQUESTED_MODE: ${{ inputs.mode }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: python3 schedule_gate.py
 
       - name: 🐍 Setup Python 3.11

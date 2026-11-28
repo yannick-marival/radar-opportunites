@@ -217,6 +217,8 @@ On peut aussi le lancer à la main (onglet Actions, « Run workflow ») en chois
 
 GitHub n'accepte les horaires qu'en UTC. Chaque créneau est donc déclaré deux fois, une fois pour l'heure d'hiver et une fois pour l'heure d'été. `schedule_gate.py` garde celui qui correspond au jour et ignore l'autre, même si GitHub lance le cron en retard (ce qui arrive souvent, parfois de 30 minutes ou plus). Les minutes sont volontairement décalées de l'heure pile : GitHub saute ou retarde beaucoup plus souvent les cron à :00 (le 27.11.2026, aucun passage du matin n'a été lancé, et ceux du 26.11 sont partis avec 8 à 9 h de retard). La liste des cron du workflow doit rester identique à `schedule_gate.SCHEDULES` : un test le vérifie.
 
+**Déclenchement à l'heure (depuis le 2026-11-28)** : même décalés, les cron partent avec 8 à 10 h de retard (14:40 et 15:59 UTC les 26 et 27.11.2026, rien le 28 au matin). Trois tâches planifiées Windows sur le PC (`Radar trends` 07:07 tous les jours, `Radar ecommerce` 08:13 mardi et vendredi, `Radar weekly-report` 19:07 dimanche, avec réveil du PC et rattrapage au démarrage) lancent `trigger_radar.sh <mode>` dans WSL, qui fait `gh workflow run radar.yml -f mode=<mode>` avec la connexion `gh` locale (3 essais, journal `~/.local/state/radar-trigger.log`). Les cron GitHub restent en relais : un lancement manuel s'appelle `manuel <mode>` (`run-name`), et `schedule_gate.py` ignore un cron si le même mode a réussi ou tourne encore en manuel depuis minuit à Zurich (droit `actions: read`). Si l'API GitHub ne répond pas, le cron tourne quand même. Conséquence : un lancement manuel fait à la main pour tester remplace aussi le cron du jour pour ce mode.
+
 **Base de données** : `leads.db` n'est jamais commitée sur `main` ni publiée en artefact. Elle est chiffrée (Fernet, clé `DB_ENCRYPTION_KEY`) et conservée sur une branche dédiée `data`, créée au premier passage. Chaque passage la restaure, puis la sauvegarde avec un push normal, jamais forcé. Elle est sauvegardée même si le passage échoue, pour que les dépenses Apify déjà engagées restent comptées par le coupe-circuit hebdomadaire. Sans `DB_ENCRYPTION_KEY`, le passage est refusé : sans base persistante, ni le coupe-circuit ni le suivi des posts déjà vus ne fonctionneraient.
 
 **Kits de lancement** : le dossier `launches/` des passages `--trends` et `--ecommerce` est publié en artefact `launches-<numéro>`, gardé 14 jours.
@@ -250,6 +252,7 @@ radar-opportunites/
 ├── guardrails.py          # Garde-fous en code: marques protégées, noms de personnes, prix > 150 $, US uniquement
 ├── voice_audio.py         # Voix off MP3 gratuite (edge-tts) jointe aux fiches >= 7/10
 ├── schedule_gate.py       # Aiguillage du workflow GitHub Actions (heure de Zurich)
+├── trigger_radar.sh       # Déclenchement à l'heure depuis les tâches planifiées Windows
 ├── encrypt_db.py          # Chiffrement de leads.db pour la branche data
 ├── affiliates.example.json # Modèle de règles d'affiliation
 ├── radar.py               # Orchestrateur

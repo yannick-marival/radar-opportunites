@@ -1586,6 +1586,9 @@ MUTATIONS = [
     ("UTM sans id de fiche", "ecommerce_telegram.py", "_link(with_utm(shop['url'], item.get('id')), shop['url'])", "_link(with_utm(shop['url']), shop['url'])", "tests/test_viral_object_detector.py"),
     ("bilan sans publiées", "weekly_report.py", "COALESCE(SUM(published_at IS NOT NULL), 0) AS published", "0 AS published", "tests/test_viral_object_detector.py"),
     ("prix llama 70b à 0", "llm_client.py", "(\"groq\", \"llama-3.3-70b-versatile\"): (0.59, 0.79),", "(\"groq\", \"llama-3.3-70b-versatile\"): (0.0, 0.0),", "tests/test_viral_object_detector.py"),
+    ("anti-doublon: cron jamais ignoré", "schedule_gate.py", "    if skip:\n        mode = \"\"\n", "", "tests/test_schedule_gate.py"),
+    ("anti-doublon: échec manuel compté", "schedule_gate.py", ' or run.get("conclusion") == "success":', ' or True:', "tests/test_schedule_gate.py"),
+    ("anti-doublon: veille comptée", "schedule_gate.py", "        if created < start:\n            continue\n", "", "tests/test_schedule_gate.py"),
 ]
 
 

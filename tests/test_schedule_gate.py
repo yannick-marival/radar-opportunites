@@ -111,6 +111,101 @@ def test_modes_map_to_radar_flags():
                                    "weekly-report": "--weekly-report", "radar": ""}
 
 
+
+# --- Anti-doublon (déclenchement externe + cron en relais) --------------------
+
+def run(title, created, status="completed", conclusion="success"):
+    return {"display_title": title, "created_at": created, "status": status, "conclusion": conclusion}
+
+
+NOW = datetime(2026, 11, 28, 14, 40, tzinfo=timezone.utc)  # cron arrivé à 15:40 à Zurich
+
+
+def test_cron_skipped_after_successful_dispatch_same_zurich_day():
+    runs = [run("manuel trends", "2026-11-28T06:07:30Z")]
+    assert schedule_gate.already_dispatched_today("trends", NOW, runs)
+
+
+def test_cron_kept_when_dispatch_failed_or_other_mode_or_other_day():
+    assert not schedule_gate.already_dispatched_today(
+        "trends", NOW, [run("manuel trends", "2026-11-28T06:07:30Z", conclusion="failure")])
+    assert not schedule_gate.already_dispatched_today(
+        "trends", NOW, [run("manuel ecommerce", "2026-11-28T07:13:00Z")])
+    # 22:59 UTC la veille = 23:59 à Zurich le 27: pas le même jour
+    assert not schedule_gate.already_dispatched_today(
+        "trends", NOW, [run("manuel trends", "2026-11-27T22:59:00Z")])
+    assert schedule_gate.already_dispatched_today(
+        "trends", NOW, [run("manuel trends", "2026-11-27T23:00:00Z")])
+
+
+def test_dispatch_still_running_counts():
+    runs = [run("manuel ecommerce", "2026-11-28T07:13:00Z", status="in_progress", conclusion=None)]
+    assert schedule_gate.already_dispatched_today("ecommerce", NOW, runs)
+
+
+def test_zurich_day_start_follows_dst():
+    assert schedule_gate.zurich_day_start_utc(NOW) == datetime(2026, 11, 27, 23, tzinfo=timezone.utc)
+    summer = datetime(2026, 7, 14, 12, tzinfo=timezone.utc)
+    assert schedule_gate.zurich_day_start_utc(summer) == datetime(2026, 7, 13, 22, tzinfo=timezone.utc)
+
+
+def _gate(monkeypatch, tmp_path, event, schedule="", requested="", runs=None, error=None):
+    out = tmp_path / "out"
+    out.write_text("", encoding="utf-8")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+    monkeypatch.setenv("SCHEDULE", schedule)
+    monkeypatch.setenv("REQUESTED_MODE", requested)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("GITHUB_TOKEN", "jeton-de-test")
+    calls = []
+
+    def fake_fetch(repo, token, since):
+        calls.append((repo, token, since))
+        if error:
+            raise error
+        return runs or []
+    monkeypatch.setattr(schedule_gate, "fetch_dispatch_runs", fake_fetch)
+    code = schedule_gate.main()
+    return code, out.read_text(encoding="utf-8"), calls
+
+
+def test_main_skips_cron_already_dispatched(monkeypatch, tmp_path):
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cron = next(c for c, (m, o) in schedule_gate.SCHEDULES.items()
+                if m == "trends" and o == schedule_gate.zurich_offset_hours(datetime.now(timezone.utc)))
+    code, out, calls = _gate(monkeypatch, tmp_path, "schedule", cron, runs=[run("manuel trends", today)])
+    assert code == 0 and out == "mode=\nargs=\n"
+    assert calls and calls[0][:2] == ("owner/repo", "jeton-de-test")
+
+
+def test_main_runs_cron_when_api_fails(monkeypatch, tmp_path):
+    cron = next(c for c, (m, o) in schedule_gate.SCHEDULES.items()
+                if m == "trends" and o == schedule_gate.zurich_offset_hours(datetime.now(timezone.utc)))
+    code, out, _ = _gate(monkeypatch, tmp_path, "schedule", cron, error=OSError("réseau"))
+    assert code == 0 and out == "mode=trends\nargs=--trends\n"
+
+
+def test_main_never_checks_api_for_manual_dispatch(monkeypatch, tmp_path):
+    code, out, calls = _gate(monkeypatch, tmp_path, "workflow_dispatch", requested="trends",
+                             runs=[run("manuel trends", "2026-11-28T06:07:30Z")])
+    assert code == 0 and out == "mode=trends\nargs=--trends\n" and calls == []
+
+
+def test_workflow_run_name_matches_dispatch_title_and_gate_gets_token():
+    assert "format('manuel {0}', inputs.mode)" in WORKFLOW
+    assert schedule_gate.dispatch_title("trends") == "manuel trends"
+    gate = WORKFLOW.split("id: gate", 1)[1].split("- name:", 1)[0]
+    assert "GITHUB_TOKEN: ${{ github.token }}" in gate
+    assert re.search(r"^  actions: read$", WORKFLOW, flags=re.M)
+
+
+def test_trigger_script_modes_match_gate():
+    script = open(os.path.join(ROOT, "trigger_radar.sh"), encoding="utf-8").read()
+    modes = re.search(r"^  ([\w|-]+)\) ;;$", script, flags=re.M).group(1).split("|")
+    assert set(modes) == {m for m, _ in schedule_gate.SCHEDULES.values()}
+    assert "gh workflow run radar.yml" in script and '-f mode="$mode"' in script
+
 # --- Cohérence et sûreté de radar.yml ----------------------------------------
 
 def test_workflow_crons_match_gate():
