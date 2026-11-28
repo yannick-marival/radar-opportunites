@@ -88,7 +88,9 @@ ATOM = "{http://www.w3.org/2005/Atom}"
 HT = "{https://trends.google.com/trending/rss}"
 PH_FOOTER = ("Discussion", "|", "Link", "Discussion | Link")
 MAX_LLM_CHARS = 2500
-TREND_BRAND_FIELDS = ["name", "exact_name", "keyword", "keyword_fr"]  # garde-fou marques protégées
+# Garde-fou marques protégées: tous les textes de la fiche (une marque citée seulement dans la
+# voix off ou la disponibilité a échappé au contrôle le 2026-11-28: maillots HSV et Bayern)
+TREND_BRAND_FIELDS = ["name", "exact_name", "keyword", "keyword_fr", "availability_detail", "screen_text", "voice_over", "post_caption", "script_hook", "script_demo", "script_cta"]
 SEEN_PREFIX = "trends:"  # clé seen_posts propre à --trends (le radar principal garde les siennes)
 
 ARBITRAGE_VIRGIN = "Vierge en CH/FR (indice)"

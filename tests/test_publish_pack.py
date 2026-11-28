@@ -121,7 +121,7 @@ def test_pack_fields_are_cleaned(parse, raw):
     assert result["screen_text"] == "Un deux trois quatre cinq six"
     assert result["post_caption"] == "Ma légende #astuce #pub"
     assert result["availability_eu"] == "US uniquement"
-    assert result["voice_over"] == "Une voix off."
+    assert result["voice_over"] == "Une voix off. Lien affilié dans ma bio."   # affiliation: mention ajoutée
     assert parse(json.dumps({**raw, "availability_eu": "Partout"}))["availability_eu"] == "Inconnu"
     assert parse(json.dumps({**raw, "post_caption": "Déjà #PUB"}))["post_caption"] == "Déjà #PUB"
 

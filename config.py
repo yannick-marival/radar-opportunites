@@ -292,7 +292,9 @@ PROTECTED_BRANDS = _csv(os.getenv("PROTECTED_BRANDS") or (
     "Nintendo,Pokémon,Super Mario,Zelda,Sony,PlayStation,Xbox,Apple,iPhone,AirPods,iPad,Samsung,"
     "Lego,Barbie,Mattel,Hasbro,Hello Kitty,Sanrio,Minecraft,Fortnite,Roblox,GTA,Grand Theft Auto,"
     "Rockstar Games,Call of Duty,Nike,Adidas,Gucci,Louis Vuitton,Chanel,Rolex,Dyson,Labubu,Pop Mart,"
-    "Funko,NFL,NBA,FIFA"))
+    "Funko,NFL,NBA,FIFA,UEFA,Champions League,Bundesliga,Premier League,Ligue 1,LaLiga,FC Bayern,Bayern,"
+    "HSV,Borussia Dortmund,Real Madrid,FC Barcelona,Barca,Manchester United,Manchester City,Liverpool FC,"
+    "Chelsea FC,Juventus,PSG,Paris Saint-Germain,Olympique de Marseille"))
 GUARD_BRAND_MAX_SCORE = 6
 GUARD_US_ONLY_MAX_SCORE = 6              # précommande ou édition limitée US, non affiliable en Europe
 GUARD_PERSON_MAX_SCORE = 6               # sujet Google Trends = nom de personne sans sortie produit

@@ -162,7 +162,8 @@ def feedback_keyboard(product_id: Any) -> Dict[str, Any]:
                                  for text, verdict in FEEDBACK_BUTTONS]]}
 
 
-PRODUCT_BRAND_FIELDS = ["product_name", "exact_name", "search_keywords"]  # garde-fou marques protégées
+# Garde-fou marques protégées: tous les textes de la fiche, pack vidéo compris
+PRODUCT_BRAND_FIELDS = ["product_name", "exact_name", "search_keywords", "availability_detail", "screen_text", "voice_over", "post_caption", "script_hook", "script_demo", "script_cta"]
 
 
 def format_product_message(product: Dict[str, Any], affiliate: Optional[Dict[str, Any]] = None) -> str:

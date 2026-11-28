@@ -77,6 +77,18 @@ def test_affiliation_cta_gets_the_affiliate_disclosure(parse, base):
     assert parse(_with(base, **{"script.cta": "  "})) is None
 
 
+@pytest.mark.parametrize("parse, base", [(parse_product, PRODUCT),
+                                         (parse_trend, {**TREND, "opportunity_type": "Affiliation Rapide"})])
+def test_affiliation_voice_over_gets_the_disclosure(parse, base):
+    voice = "Le grand match approche. Cliquez sur le lien dans ma bio."
+    assert parse(_with(base, voice_over=voice))["voice_over"] == voice + " Lien affilié dans ma bio."
+    for already in ("Lien AFFILIÉ en bio.", "Lien en bio #pub", "En partenariat, lien en bio."):
+        assert parse(_with(base, voice_over=already))["voice_over"] == already
+    assert parse(_with(base, voice_over=""))["voice_over"] == ""          # facultatif: rien inventé
+    other = {**base, "opportunity_type": "E-commerce Physique" if parse is parse_product else "Micro-SaaS / Outil IA"}
+    assert parse(_with(other, voice_over=voice))["voice_over"] == voice
+
+
 def test_no_disclosure_added_outside_affiliation():
     cta = "Commande avec le lien dans ma bio"
     assert parse_product(_with(PRODUCT, opportunity_type="E-commerce Physique",

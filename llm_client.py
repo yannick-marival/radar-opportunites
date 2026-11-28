@@ -477,6 +477,10 @@ def _check_monetization(model, label: str):
     # réponse (Groq l'oublie souvent), comme #pub pour la légende.
     if model.opportunity_type == TYPE_AFFILIATION and not any(d in script.cta.lower() for d in AFFILIATE_DISCLOSURES):
         script.cta = f"{script.cta.strip()} (lien affilié)"
+    # Même règle pour la voix off, lue dans la vidéo (oubliée le 2026-11-28: maillots de foot)
+    if (model.opportunity_type == TYPE_AFFILIATION and model.voice_over
+            and not any(d in model.voice_over.lower() for d in AFFILIATE_DISCLOSURES)):
+        model.voice_over = f"{model.voice_over.rstrip()} Lien affilié dans ma bio."
 
 
 def flatten_monetization(result: Dict[str, Any]) -> Dict[str, Any]:

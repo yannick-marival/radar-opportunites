@@ -187,3 +187,19 @@ def test_ecommerce_pass_caps_a_branded_product(monkeypatch, apify, telegram):
     assert row["score"] == 6 and row["risks"].startswith("Marque ou licence protégée (Disney)")
     sends = [r for r in sent.requests if r["url"].endswith("/sendMessage")]
     assert not [r for r in sends if "Organiseur" in r["body"].get("text", "")]     # 6/10: aucune fiche
+
+
+def test_football_clubs_and_leagues_are_protected():
+    for text in ("Maillot FC Bayern 2026", "maillot du HSV", "Écharpe PSG", "Ballon Champions League",
+                 "Maillot Real Madrid", "Paris Saint Germain", "Bundesliga"):
+        assert guardrails.protected_brand([text]), text
+    for text in ("Ballon de foot en cuir", "Arsenal de cuisine", "Série A de tournevis", "Liverpool en hiver"):
+        assert guardrails.protected_brand([text]) is None, text
+
+
+@pytest.mark.parametrize("field", ["voice_over", "availability_detail", "screen_text", "post_caption", "script_cta"])
+def test_brand_only_in_the_video_pack_is_caught(field):
+    for brand_fields in (trends.TREND_BRAND_FIELDS, ecommerce_telegram.PRODUCT_BRAND_FIELDS):
+        analysis = {"score": 7, "name": "maillots de football officiels", "risks": "aucun",
+                    field: "Fans HSV vs Bayern, maillots officiels"}
+        assert guardrails.check_brand(analysis, brand_fields) == "Bayern" and analysis["score"] == 6
