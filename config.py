@@ -302,7 +302,7 @@ VOICE_OVER_AUDIO = (os.getenv("VOICE_OVER_AUDIO") or "true").strip().lower() in 
 VOICE_OVER_MIN_SCORE = 7
 TTS_VOICE = os.getenv("TTS_VOICE") or "fr-FR-HenriNeural"
 TTS_TIMEOUT_SECS = 60
-TRENDS_RSS_MAX_PER_SOURCE = int(os.getenv("TRENDS_RSS_MAX_PER_SOURCE") or "3")  # par flux (et par pays)
+TRENDS_RSS_MAX_PER_SOURCE = int(os.getenv("TRENDS_RSS_MAX_PER_SOURCE") or "5")  # par flux (et par pays)
 TRENDS_RSS_MAX_BYTES = 2_000_000         # flux plus gros refusé
 
 # Usine de lancement (launchpad.py): kit prêt à déployer si score >= LAUNCH_MIN_SCORE, dans

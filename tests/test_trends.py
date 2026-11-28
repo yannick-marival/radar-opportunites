@@ -325,7 +325,7 @@ def test_rss_defaults():
     assert config.TRENDS_PRODUCT_HUNT_FEED == "https://www.producthunt.com/feed"
     assert config.TRENDS_GNEWS_URL == "https://news.google.com/rss/search"
     assert config.TRENDS_GNEWS_QUERIES == ['"sold out" gadget OR "viral on TikTok" product OR "everyone is buying"']
-    assert config.TRENDS_RSS_MAX_PER_SOURCE == 3
+    assert config.TRENDS_RSS_MAX_PER_SOURCE == 5
 
 
 def test_product_hunt_entry_is_normalized_without_the_author(web):
@@ -457,8 +457,10 @@ def test_prefilter_keeps_recent_rss_items_without_votes_capped_per_feed(monkeypa
              _post("ph:a", "Product Hunt", 0, 0, hours_old=10), _post("ph:b", "Product Hunt", 0, 0, hours_old=2),
              _post("ph:c", "Product Hunt", 0, 0, hours_old=5),
              _post("gnews:x", "Google News", 0, 0, hours_old=1)]
-    kept = [p["id"] for p in trends.prefilter(posts, now=NOW)]
+    info = {}
+    kept = [p["id"] for p in trends.prefilter(posts, now=NOW, info=info)]
     assert kept == ["reddit:top", "ph:b", "ph:c", "gnews:x"]     # Reddit plafonné, RSS: 2 plus récents par flux
+    assert info == {"kept": 6}                                   # retenus avant plafonds: 2 Reddit + 4 RSS
 
 
 def test_rss_items_show_no_fake_votes():
@@ -711,7 +713,10 @@ def test_trends_dry_run_calls_nothing_and_never_touches_the_database(monkeypatch
     stats = trends.run_trends(dry_run=True)
     assert stats == {"collected": 2, "candidates": 1, "analysed": 1, "stored": 1, "notified": 0}
     assert not os.path.exists(isolated) and config.DB_PATH == isolated
-    assert "1 fiche(s) tendance simulée(s), rien envoyé" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "1 fiche(s) tendance simulée(s), rien envoyé" in out
+    assert "2 post(s) collecté(s), 1 retenu(s) par le pré-filtre, 1 sélectionné(s) pour analyse (plafonds), " \
+        "1 analysé(s)" in out
 
 
 def test_trends_are_purged_after_90_days():

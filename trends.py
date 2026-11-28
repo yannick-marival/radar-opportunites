@@ -400,9 +400,11 @@ def engaging(post: Dict[str, Any]) -> bool:
     return post["points"] >= config.TRENDS_HN_MIN_SCORE
 
 
-def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None,
+              info: Optional[Dict[str, int]] = None) -> List[Dict[str, Any]]:
     """Récents (< TRENDS_MAX_AGE_HOURS), jamais vus, assez engageants; les plus
-    engageants d'abord, au plus TRENDS_MAX_ANALYSES. Aucun appel IA."""
+    engageants d'abord, au plus TRENDS_MAX_ANALYSES. Aucun appel IA. info, si fourni,
+    reçoit kept: le nombre de posts retenus avant les plafonds d'analyse."""
     now = now or datetime.now(timezone.utc)
     oldest = now - timedelta(hours=config.TRENDS_MAX_AGE_HOURS)
     kept, counts, ids = [], {"vu": 0, "ancien": 0, "faible": 0}, set()
@@ -430,6 +432,8 @@ def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None) -> Li
         selected += items[:config.TRENDS_RSS_MAX_PER_SOURCE]
     rss_kept = sum(len(items) for items in rss.values())
     kept_total = len(kept) + rss_kept
+    if info is not None:
+        info["kept"] = kept_total
     print(f"  🧹 Pré-filtre: {kept_total} retenu(s) sur {len(posts)} — déjà vus: {counts['vu']}, "
           f"plus de {config.TRENDS_MAX_AGE_HOURS} h: {counts['ancien']}, "
           f"engagement faible: {counts['faible']} (Reddit: score < {config.TRENDS_REDDIT_MIN_SCORE} et "
@@ -640,7 +644,8 @@ def _run_trends(dry_run: bool) -> Dict[str, int]:
 
 def _trends_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, int]:
     posts = demo_posts() if dry_run else collect_all()
-    candidates = prefilter(posts)
+    info: Dict[str, int] = {}
+    candidates = prefilter(posts, info=info)
     stats.update(collected=len(posts), candidates=len(candidates))
     probe = ArbitrageProbe(dry_run)
     affiliates = affiliate_matcher.load_affiliates()
@@ -680,7 +685,8 @@ def _trends_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, int]
         database.mark_seen(SEEN_PREFIX + post["id"], "trends_analysed", f"score {analysis['score']}/10")
     stats["notified"] = notify_trends(dry_run=dry_run)
     cost = 0.0 if dry_run else client.total_cost
-    print(f"📊 Tendances: {stats['collected']} post(s) collecté(s), {stats['candidates']} après pré-filtre, "
+    print(f"📊 Tendances: {stats['collected']} post(s) collecté(s), {info['kept']} retenu(s) par le pré-filtre, "
+          f"{stats['candidates']} sélectionné(s) pour analyse (plafonds), "
           f"{stats['analysed']} analysé(s), {stats['stored']} stocké(s), {stats['notified']} fiche(s) "
           f"Telegram envoyée(s), coût LLM ${cost:.6f}")
     return stats
