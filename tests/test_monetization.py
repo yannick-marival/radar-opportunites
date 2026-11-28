@@ -65,16 +65,25 @@ def test_monetization_fields_are_strict(parse, base, change, capsys):
     assert parse(_with(base, **change)) is None
 
 
-def test_affiliation_cta_must_disclose_the_affiliate_link(capsys):
-    assert parse_product(_with(PRODUCT, **{"script.cta": "Le lien est dans ma bio"})) is None
-    assert "doit signaler le lien affilié" in capsys.readouterr().out
+@pytest.mark.parametrize("parse, base", [(parse_product, PRODUCT),
+                                         (parse_trend, {**TREND, "opportunity_type": "Affiliation Rapide"})])
+def test_affiliation_cta_gets_the_affiliate_disclosure(parse, base):
+    # mention oubliée: ajoutée au cta au lieu de refuser la réponse
+    assert parse(_with(base, **{"script.cta": " Le lien est dans ma bio "}))["script_cta"] == \
+        "Le lien est dans ma bio (lien affilié)"
     for cta in ("Lien AFFILIÉ en bio", "Lien en bio #pub", "Link in bio #ad", "En partenariat, lien en bio"):
-        assert parse_product(_with(PRODUCT, **{"script.cta": cta})) is not None
-    # sans affiliation, pas de mention exigée
+        assert parse(_with(base, **{"script.cta": cta}))["script_cta"] == cta
+    # cta vide: toujours refusé, la mention ne le remplit pas
+    assert parse(_with(base, **{"script.cta": "  "})) is None
+
+
+def test_no_disclosure_added_outside_affiliation():
+    cta = "Commande avec le lien dans ma bio"
     assert parse_product(_with(PRODUCT, opportunity_type="E-commerce Physique",
-                               **{"script.cta": "Commande avec le lien dans ma bio"})) is not None
-    assert parse_trend(json.dumps(TREND)) is not None                      # Micro-SaaS sans mention
-    assert parse_trend(_with(TREND, opportunity_type="Affiliation Rapide")) is None
+                               **{"script.cta": cta}))["script_cta"] == cta
+    assert parse_trend(json.dumps(TREND))["script_cta"] == TREND["ready_to_post_script"]["cta"]  # Micro-SaaS
+    assert parse_trend(_with(TREND, opportunity_type="Affiliation Rapide"))["script_cta"] == \
+        "Liste d'attente: lien dans ma bio (lien affilié)"
 
 
 def test_product_type_is_physical_or_affiliation_only():

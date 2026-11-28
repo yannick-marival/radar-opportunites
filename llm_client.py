@@ -473,8 +473,10 @@ def _check_monetization(model, label: str):
     if any(u in t.lower() for t in (script.hook, script.demonstration, script.cta, model.screen_text,
                                      model.voice_over, model.post_caption) for u in ("http", "www.")):
         raise ValueError(f"{label} refusé: URL dans le script (le lien vient de affiliate_matcher)")
+    # Affiliation sans mention dans le cta: on l'ajoute plutôt que de refuser la
+    # réponse (Groq l'oublie souvent), comme #pub pour la légende.
     if model.opportunity_type == TYPE_AFFILIATION and not any(d in script.cta.lower() for d in AFFILIATE_DISCLOSURES):
-        raise ValueError(f"{label} refusé: le cta d'une affiliation doit signaler le lien affilié")
+        script.cta = f"{script.cta.strip()} (lien affilié)"
 
 
 def flatten_monetization(result: Dict[str, Any]) -> Dict[str, Any]:
