@@ -234,6 +234,12 @@ TRENDS_SAAS_SUBS = _csv(os.getenv("TRENDS_SAAS_SUBS") or "SomebodyMakeThis,micro
 # « application only », lecture seule). Sans identifiants: Reddit ignoré, le reste continue.
 REDDIT_CLIENT_ID = (os.getenv("REDDIT_CLIENT_ID") or "").strip().strip('"').strip("'")
 REDDIT_CLIENT_SECRET = (os.getenv("REDDIT_CLIENT_SECRET") or "").strip().strip('"').strip("'")
+# Repli PAYANT, désactivé par défaut: sans identifiants OAuth (création d'appli Reddit
+# refusée « max clients have been reached », constaté le 2026-11-28), lire les listes
+# /hot/ des mêmes subreddits via l'Actor Reddit d'Apify (APIFY_REDDIT_ACTOR_ID).
+TRENDS_REDDIT_VIA_APIFY = (os.getenv("TRENDS_REDDIT_VIA_APIFY") or "false").strip().lower() in ("1", "true", "yes", "oui")
+TRENDS_APIFY_REDDIT_POSTS_PER_SUB = int(os.getenv("TRENDS_APIFY_REDDIT_POSTS_PER_SUB") or "15")
+TRENDS_APIFY_REDDIT_MAX_CHARGE_USD = float(os.getenv("TRENDS_APIFY_REDDIT_MAX_CHARGE_USD") or "0.15")
 TRENDS_REDDIT_LISTINGS = ["hot", "new"]
 TRENDS_REDDIT_LIMIT = 25                 # posts par liste
 TRENDS_HN_LISTS = [("showstories", "Show HN"), ("askstories", "Ask HN")]

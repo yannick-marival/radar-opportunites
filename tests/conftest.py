@@ -64,6 +64,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "APIFY_TOKEN", "")
     monkeypatch.setattr(config, "REDDIT_CLIENT_ID", "")      # jamais d'identifiants Reddit réels
     monkeypatch.setattr(config, "REDDIT_CLIENT_SECRET", "")
+    monkeypatch.setattr(config, "TRENDS_REDDIT_VIA_APIFY", False)  # repli payant: opt-in par test
     # Kits de lancement: jamais dans le vrai dossier launches/, et désactivés sauf dans
     # les tests qui les réactivent (sinon chaque produit noté 9 appellerait le LLM)
     monkeypatch.setattr(config, "LAUNCHES_DIR", str(tmp_path / "launches"))

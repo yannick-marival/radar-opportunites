@@ -1,7 +1,8 @@
 """
 Pipeline gratuit --trends (radar.py --trends): tendances produits et idées de Micro-SaaS.
 
-1. Collecte gratuite, sans clé ni Apify:
+1. Collecte gratuite, sans clé ni Apify (sauf repli payant opt-in TRENDS_REDDIT_VIA_APIFY,
+   voir collect_reddit_apify):
    - Reddit, API officielle OAuth (jeton « application only », REDDIT_CLIENT_ID et
      REDDIT_CLIENT_SECRET, User-Agent dédié): listes /hot et /new de deux familles de
      subreddits, produits physiques (config.TRENDS_PRODUCT_SUBS) et frustrations / idées
@@ -57,6 +58,7 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 import requests
@@ -162,7 +164,10 @@ def normalize_reddit_post(data: Dict[str, Any], kind: str) -> Optional[Dict[str,
 def collect_reddit() -> List[Dict[str, Any]]:
     """Listes /hot et /new de chaque subreddit via OAuth. Sans jeton: []. Premier refus
     (HTTP 403, 429, 5xx...) ou erreur réseau: Reddit abandonné pour ce passage (les posts
-    déjà lus sont gardés), sans plantage."""
+    déjà lus sont gardés), sans plantage. Sans identifiants et avec
+    TRENDS_REDDIT_VIA_APIFY: repli payant collect_reddit_apify()."""
+    if config.TRENDS_REDDIT_VIA_APIFY and not (config.REDDIT_CLIENT_ID and config.REDDIT_CLIENT_SECRET):
+        return collect_reddit_apify()
     token = reddit_token()
     if not token:
         return []
@@ -193,6 +198,99 @@ def collect_reddit() -> List[Dict[str, Any]]:
                     if post:
                         posts.append(post)
     print(f"  👽 Reddit (OAuth): {len(posts)} post(s) sur {requests_done} liste(s)")
+    return posts
+
+
+# --- Reddit (repli payant via Apify, opt-in) ------------------------------------------
+
+def _apify_created(value: Any) -> Optional[datetime]:
+    try:
+        created = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return created if created.tzinfo else created.replace(tzinfo=timezone.utc)
+
+
+def normalize_apify_reddit_post(item: Dict[str, Any], kinds: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    """Post de l'Actor Reddit -> tendance (même format que normalize_reddit_post). None pour
+    un commentaire, un post épinglé ou NSFW, sans id ni date, ou d'un subreddit non suivi.
+    Le pseudo de l'auteur n'est jamais lu."""
+    if item.get("type") not in (None, "post") or item.get("isStickied") or item.get("isNSFW"):
+        return None
+    sub = str(item.get("subreddit") or "").strip()
+    sub = sub[2:] if sub.lower().startswith("r/") else sub
+    kind = kinds.get(sub.lower())
+    url = scrapers.reddit_canonical_url(item)
+    external_id = scrapers.reddit_external_id(item.get("id"), url)
+    created = _apify_created(item.get("createdAt"))
+    if not kind or not external_id or created is None:
+        return None
+    body = str(item.get("selfText") or "")
+    if body.strip() in ("[removed]", "[deleted]"):
+        body = ""
+    try:
+        points, comments = int(item.get("score") or 0), int(item.get("numComments") or 0)
+    except (TypeError, ValueError):
+        return None
+    return {
+        "id": external_id, "source": "Reddit", "community": f"r/{sub}", "kind": kind, "url": url,
+        "title": str(item.get("title") or "").strip(),
+        "text": scrapers.truncate_text(body, MAX_LLM_CHARS),
+        "points": points, "comments": comments, "created": created,
+    }
+
+
+def collect_reddit_apify() -> List[Dict[str, Any]]:
+    """Listes /hot/ de TRENDS_PRODUCT_SUBS et TRENDS_SAAS_SUBS en UN run de l'Actor Reddit
+    (TRENDS_APIFY_REDDIT_POSTS_PER_SUB posts par subreddit, sans commentaires ni filtre de
+    mots-clés). Plafond TRENDS_APIFY_REDDIT_MAX_CHARGE_USD par run, coupe-circuit hebdomadaire.
+    Sans token, budget dépassé ou erreur: avertissement et [], le reste continue."""
+    label = "Reddit (Apify, repli payant)"
+    if not config.APIFY_TOKEN:
+        print(f"  ⚠️ {label}: APIFY_API_TOKEN absent, Reddit ignoré (Hacker News et Google Suggest continuent)")
+        return []
+    kinds = {sub.lower(): kind for kind, subs in (("saas", config.TRENDS_SAAS_SUBS),
+                                                  ("produit", config.TRENDS_PRODUCT_SUBS)) for sub in subs}
+    if not kinds:
+        return []
+    cap = config.TRENDS_APIFY_REDDIT_MAX_CHARGE_USD
+    per_sub = config.TRENDS_APIFY_REDDIT_POSTS_PER_SUB
+    max_items = len(kinds) * per_sub
+    subs = config.TRENDS_PRODUCT_SUBS + [s for s in config.TRENDS_SAAS_SUBS if s.lower() not in
+                                         {p.lower() for p in config.TRENDS_PRODUCT_SUBS}]
+    print(f"  👽 {label}: {len(subs)} subreddit(s) en /hot/, {per_sub} posts max par subreddit, "
+          f"plafond {cap} $...")
+    if budget.apify_blocked(cap, label):
+        return []
+    try:
+        client = scrapers.ApifyClient(config.APIFY_TOKEN)
+        run = client.actor(config.APIFY_REDDIT_ACTOR_ID).call(
+            run_input={"urls": [{"url": f"https://www.reddit.com/r/{sub}/"} for sub in subs],
+                       "sort": "hot", "maxPostsPerSource": per_sub, "includeComments": False},
+            max_items=max_items,
+            max_total_charge_usd=Decimal(str(cap)),
+            timeout_secs=config.APIFY_REDDIT_TIMEOUT_SECS,
+            wait_secs=config.APIFY_REDDIT_TIMEOUT_SECS + 30,
+            logger=None,
+        )
+        if not run:
+            print(f"  ⚠️ {label}: aucun run renvoyé, Reddit ignoré")
+            return []
+        cost = budget.add_apify_cost(run, cap, label)
+        if run.get("status") != "SUCCEEDED":
+            print(f"  ⚠️ {label}: run terminé avec le statut {run.get('status')}, Reddit ignoré")
+            return []
+        items = scrapers._reddit_items(client, run, max_items)
+    except Exception as e:
+        print(f"  ⚠️ {label}: erreur {scrapers._error_text(e)}, Reddit ignoré")
+        return []
+    posts, ids = [], set()
+    for item in items:
+        post = normalize_apify_reddit_post(item, kinds)
+        if post and post["id"] not in ids:
+            ids.add(post["id"])
+            posts.append(post)
+    print(f"  👽 {label}: {len(posts)} post(s) sur {len(items)} élément(s), coût {cost:.4f} $")
     return posts
 
 

@@ -118,6 +118,7 @@ jobs:
           ECOMMERCE_SEARCH_QUERIES: ${{ vars.ECOMMERCE_SEARCH_QUERIES }}
           ECOMMERCE_MIN_BUY_SIGNALS: ${{ vars.ECOMMERCE_MIN_BUY_SIGNALS }}
           LAUNCH_MIN_SCORE: ${{ vars.LAUNCH_MIN_SCORE }}
+          TRENDS_REDDIT_VIA_APIFY: ${{ vars.TRENDS_REDDIT_VIA_APIFY }}
         run: python radar.py $RADAR_ARGS
 
       # Sauvegarde même si le passage a échoué: les coûts Apify déjà engagés doivent
