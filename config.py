@@ -308,6 +308,11 @@ IMPULSE_PRICE_RANGE_USD = "15-80 $"      # zone d'achat impulsif TikTok (texte d
 # EU/CH non vérifiée -> note plafonnée à 6, sous le seuil d'envoi de 7.
 GUARD_MARGIN_MAX_SCORE = 6
 CFO_MIN_PRICE_USD = 10.0
+# Garde-fou gain minime: gain estimé par vente (montant après « soit » ou « marge » dans
+# unit_economics, borne haute) < 2 CHF -> note plafonnée à 6. CHF, EUR et USD comparés tels
+# quels (ordre de grandeur). Constaté le 2026-11-28: CD noté 7/10 pour 0,6-1 CHF par vente.
+GUARD_MIN_GAIN_PER_SALE = float(os.getenv("GUARD_MIN_GAIN_PER_SALE") or "2")
+GUARD_LOW_GAIN_MAX_SCORE = 6
 # « Potentiel Boutique » si marge nette prudente > 12 CHF ET marché CH/FR vierge, sinon « Affiliation rapide »
 BOUTIQUE_MIN_NET_MARGIN_CHF = 12.0
 # Suivi UTM ajouté au lien vitrine Beacons des fiches (utm_campaign = radar-<id de la fiche>)

@@ -20,6 +20,11 @@ ces règles ne dépendent pas de lui.
 5. Marge (CFO), fiches e-commerce: prix estimé < config.CFO_MIN_PRICE_USD (10 $, gadget dont la
    commission fait quelques centimes) ou disponibilité EU/CH non vérifiée (ni « Achetable EU/CH »
    ni « US uniquement », déjà plafonnée par la règle 4): note plafonnée à config.GUARD_MARGIN_MAX_SCORE (6).
+7. Gain minime, fiches « Affiliation Rapide » et « E-commerce Physique » (--ecommerce et
+   --trends): gain estimé par vente (estimated_gain: borne haute des montants après le
+   dernier « soit » ou « marge » de unit_economics) < config.GUARD_MIN_GAIN_PER_SALE (2):
+   note plafonnée à config.GUARD_LOW_GAIN_MAX_SCORE (6). Gain illisible ou « Inconnu »:
+   rien n'est plafonné (on n'invente pas de chiffre).
 6. Modèle d'affaires: « Potentiel Boutique » si la marge nette prudente (net_margin_chf) dépasse
    config.BOUTIQUE_MIN_NET_MARGIN_CHF (12 CHF) ET que le marché CH/FR est vierge, sinon
    « Affiliation rapide ». Affiché sur la fiche, ne change pas la note.
@@ -161,6 +166,40 @@ def business_model(analysis: Dict[str, Any]) -> str:
     if margin > config.BOUTIQUE_MIN_NET_MARGIN_CHF and analysis.get("ch_fr_market_untapped") is True:
         return f"{BUSINESS_BOUTIQUE} (marge nette ≈ {margin:.0f} CHF, marché CH/FR vierge)"
     return BUSINESS_AFFILIATION
+
+
+_GAIN_KEY_RE = re.compile(r"\b(?:soit|marge)\b", re.IGNORECASE)
+_GAIN_AMOUNT_RE = re.compile(r"(\d+(?:[.,]\d+)?)(?!\s*[.,]?\d)(?!\s*%)")
+GAIN_TYPES = (TYPE_AFFILIATION, "E-commerce Physique")
+
+
+def estimated_gain(unit_economics: str) -> Optional[float]:
+    """Gain par vente: plus grand montant du dernier passage, après « soit » ou « marge », qui
+    contient un montant (« soit 0,6-1 CHF de marge nette par vente » -> 1.0, « marge nette
+    prudente 30-35 CHF » -> 35.0). None si le texte commence par « Inconnu » ou ne donne pas
+    de gain lisible."""
+    text = str(unit_economics or "").strip()
+    keys = list(_GAIN_KEY_RE.finditer(text))
+    if not keys or text.lower().startswith("inconnu"):
+        return None
+    ends = [k.start() for k in keys[1:]] + [len(text)]
+    for key, end in reversed(list(zip(keys, ends))):
+        amounts = [float(a.replace(",", ".")) for a in _GAIN_AMOUNT_RE.findall(text[key.end():end])]
+        if amounts:
+            return max(amounts)
+    return None
+
+
+def check_low_gain(analysis: Dict[str, Any]) -> bool:
+    """Règle 7. True si la note a été plafonnée pour un gain par vente trop faible."""
+    if analysis.get("opportunity_type") not in GAIN_TYPES:
+        return False
+    gain = estimated_gain(str(analysis.get("unit_economics") or ""))
+    if gain is None or gain >= config.GUARD_MIN_GAIN_PER_SALE:
+        return False
+    return _cap(analysis, config.GUARD_LOW_GAIN_MAX_SCORE,
+                f"Gain estimé ≈ {gain:.2f} par vente, sous {config.GUARD_MIN_GAIN_PER_SALE:.0f} CHF: "
+                "trop faible pour le temps de publication")
 
 
 def estimated_price(unit_economics: str) -> Optional[float]:

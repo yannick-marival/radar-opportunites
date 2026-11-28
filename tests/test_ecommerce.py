@@ -34,7 +34,7 @@ ANALYSIS = {
     "search_keywords": ["magnetic cable organizer", "desk cable clips & holder", "cable management"],
     "video_hook": "Your desk will never look messy again", "risks": "aucun",
     "opportunity_type": "Affiliation Rapide",
-    "unit_economics": "Commission 3-5 % sur 15 $, soit 0,5-0,75 $ par vente",
+    "unit_economics": "Commission 8-10 % sur 25 $, soit 2-2,5 $ par vente",
     "arbitrage_ch_fr": "Livrable en Suisse et en France, peu de vidéos francophones (hypothèse)",
     "monetization_action_plan": "Ajouter le produit à la vitrine Beacons et publier la vidéo du script",
 }

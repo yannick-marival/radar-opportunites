@@ -203,3 +203,46 @@ def test_brand_only_in_the_video_pack_is_caught(field):
         analysis = {"score": 7, "name": "maillots de football officiels", "risks": "aucun",
                     field: "Fans HSV vs Bayern, maillots officiels"}
         assert guardrails.check_brand(analysis, brand_fields) == "Bayern" and analysis["score"] == 6
+
+
+# --- Règle 7: gain minime ---------------------------------------------------------------
+
+@pytest.mark.parametrize("economics, gain", [
+    ("Commission 3-5 % sur 20 CHF, soit 0,6‑1 CHF de marge nette prudente par vente", 1.0),  # CD du 2026-11-28
+    ("Commission 5 % sur 80 CHF, soit ~4 CHF par vente", 4.0),
+    ("Vente 90 CHF, coût fournisseur ~45 CHF + port 5 CHF, marge nette prudente 30-35 CHF", 35.0),
+    ("Commission 3-5 % sur 15 $, soit 0,5-0,75 $ par vente", 0.75),
+    ("Commission 3-5 % sur 40 $", None),                 # pas de gain écrit: rien n'est inventé
+    ("Commission sur 12 $, soit 8 % ≈ 0,96 $ par vente", 0.96),  # le pourcentage n'est pas un gain
+    ("Inconnu: vérifier la commission, soit 1 $", None),
+    ("", None),
+])
+def test_estimated_gain_reads_the_gain_per_sale(economics, gain):
+    assert guardrails.estimated_gain(economics) == gain
+
+
+@pytest.mark.parametrize("kind", ["Affiliation Rapide", "E-commerce Physique"])
+def test_low_gain_caps_the_score(kind, capsys):
+    analysis = {"score": 7, "opportunity_type": kind, "risks": "aucun",
+                "unit_economics": "Commission 3-5 % sur 20 CHF, soit 0,6-1 CHF par vente"}
+    assert guardrails.check_low_gain(analysis) and analysis["score"] == 6
+    assert analysis["risks"].startswith("Gain estimé ≈ 1.00 par vente, sous 2 CHF")
+    assert "note 7/10 plafonnée à 6/10" in capsys.readouterr().out
+
+
+def test_low_gain_leaves_good_gains_other_types_and_unknowns_alone(monkeypatch):
+    base = {"score": 8, "opportunity_type": "Affiliation Rapide", "risks": "aucun"}
+    for economics in ("soit 2-2,5 $ par vente", "soit 2 CHF par vente", "Inconnu", "Commission 5 % sur 40 $"):
+        analysis = {**base, "unit_economics": economics}
+        assert not guardrails.check_low_gain(analysis) and analysis["score"] == 8, economics
+    saas = {**base, "opportunity_type": "Micro-SaaS / Outil IA", "unit_economics": "soit 1 $ par client"}
+    assert not guardrails.check_low_gain(saas) and saas["score"] == 8
+    monkeypatch.setattr(config, "GUARD_MIN_GAIN_PER_SALE", 5.0)
+    analysis = {**base, "unit_economics": "soit ~4 CHF par vente"}
+    assert guardrails.check_low_gain(analysis) and analysis["score"] == 6
+
+
+def test_both_pipelines_apply_the_low_gain_rule():
+    import inspect
+    assert "guardrails.check_low_gain(analysis)" in inspect.getsource(trends._trends_pass)
+    assert "guardrails.check_low_gain(analysis)" in inspect.getsource(ecommerce)

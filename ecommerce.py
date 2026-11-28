@@ -492,6 +492,7 @@ def _ecommerce_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, i
         # protégée ou « US uniquement » restent donc affichées en premier.
         guardrails.check_margin(analysis)
         guardrails.check_brand(analysis, ecommerce_telegram.PRODUCT_BRAND_FIELDS)
+        guardrails.check_low_gain(analysis)
         guardrails.check_availability(analysis)
         analysis["business_model"] = guardrails.business_model(analysis)
         product = {**analysis, "external_id": post["id"], "platform": post["platform"], "url": post["url"],

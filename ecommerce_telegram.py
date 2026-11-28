@@ -372,7 +372,7 @@ DEMO_PRODUCT = {
     "video_hook": "Your desk will never look messy again",
     "risks": "aucun",
     "opportunity_type": "Affiliation Rapide",
-    "unit_economics": "Commission 3-5 % sur 15 $, soit 0,5-0,75 $ par vente (démonstration)",
+    "unit_economics": "Commission 8-10 % sur 25 $, soit 2-2,5 $ par vente (démonstration)",
     "arbitrage_ch_fr": "Produit simple, livrable en Suisse et en France, peu de vidéos francophones (hypothèse)",
     "monetization_action_plan": "Ajouter le produit à la vitrine Beacons et publier la vidéo du script",
     "script_hook": "Ton bureau ne sera plus jamais en désordre",

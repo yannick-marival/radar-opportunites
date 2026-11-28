@@ -901,6 +901,7 @@ def _trends_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, int]
             continue  # échec (fail closed): pas marqué vu, réessayé au prochain passage
         stats["analysed"] += 1
         guardrails.check_brand(analysis, TREND_BRAND_FIELDS)
+        guardrails.check_low_gain(analysis)
         guardrails.check_availability(analysis)
         if post["source"] == GOOGLE_TRENDS:
             guardrails.check_person_topic(analysis, post["title"], post["text"])
