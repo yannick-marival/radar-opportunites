@@ -1,7 +1,9 @@
 """
 Bilan hebdomadaire (radar.py --weekly-report): dépenses des 7 derniers jours
-(table run_costs), coût par opportunité notée >= WEEKLY_REPORT_MIN_SCORE et Top 3
-des meilleures opportunités (radar, e-commerce et --trends confondus), envoyé sur Telegram.
+(table run_costs), coût par opportunité notée >= WEEKLY_REPORT_MIN_SCORE, décompte par
+source de --trends et --ecommerce (éléments stockés, notés >= WEEKLY_REPORT_MIN_SCORE, fiches
+envoyées, coût de la table source_costs) et Top 3 des meilleures opportunités (radar,
+e-commerce et --trends confondus), envoyé sur Telegram.
 
 Avec --dry-run: le bilan est affiché, rien n'est envoyé, et leads.db est ouvert en
 lecture seule (aucune écriture, aucune migration).
@@ -29,6 +31,33 @@ def _rows(conn, sql: str, params: tuple) -> List[Dict[str, Any]]:
         return [dict(r) for r in conn.execute(sql, params).fetchall()]
     except sqlite3.OperationalError:
         return []  # table absente (base ancienne, ouverte en lecture seule)
+
+
+def by_source(conn, since: str, min_score: int) -> List[Dict[str, Any]]:
+    """Par source (« Reddit », « X », « TikTok »...): éléments stockés, notés >= min_score,
+    fiches envoyées et coût de la semaine. Les plus chères d'abord, puis les plus utiles."""
+    rows: Dict[str, Dict[str, Any]] = {}
+
+    def row(source: str) -> Dict[str, Any]:
+        return rows.setdefault(source, {"source": source, "stored": 0, "hits": 0, "sent": 0, "cost": 0.0})
+
+    for table, column in (("trends", "source"), ("ecommerce_products", "platform")):
+        for r in _rows(conn, f"""
+            SELECT {column} AS source, COUNT(*) AS stored, COALESCE(SUM(score >= ?), 0) AS hits,
+                   COALESCE(SUM(notified_at IS NOT NULL), 0) AS sent
+            FROM {table} WHERE created_at >= ? GROUP BY {column}
+        """, (min_score, since)):
+            target = row(r["source"])
+            for key in ("stored", "hits", "sent"):
+                target[key] += r[key]
+    for r in _rows(conn, """
+        SELECT source, COALESCE(SUM(apify_cost_usd + llm_cost_usd), 0) AS cost
+        FROM source_costs WHERE timestamp >= ? GROUP BY source
+    """, (since,)):
+        row(r["source"])["cost"] += r["cost"]
+    for r in rows.values():
+        r["cost_per_hit"] = r["cost"] / r["hits"] if r["hits"] else None
+    return sorted(rows.values(), key=lambda r: (-r["cost"], -r["hits"], r["source"]))
 
 
 def collect(conn, now: Optional[datetime] = None) -> Dict[str, Any]:
@@ -67,7 +96,7 @@ def collect(conn, now: Optional[datetime] = None) -> Dict[str, Any]:
     return {"since": since, "until": now.strftime("%Y-%m-%d %H:%M:%S"), "by_mode": by_mode,
             "apify": apify, "llm": llm, "total": total, "runs": sum(m["runs"] for m in by_mode),
             "count": count, "cost_per_opportunity": total / count if count else None,
-            "top": best[:3], "min_score": min_score,
+            "top": best[:3], "min_score": min_score, "sources": by_source(conn, since, min_score),
             "cards_sent": conversion[0]["sent"] if conversion else 0,
             "cards_published": conversion[0]["published"] if conversion else 0}
 
@@ -104,6 +133,15 @@ def format_report(data: Dict[str, Any]) -> str:
                      f"({published / sent:.0%})")
     else:
         lines.append("📤 Conversion: aucune fiche e-commerce envoyée cette semaine")
+    if data.get("sources"):
+        lines.append(f"🔎 <b>Par source</b> (stockés, ≥ {data['min_score']}/10, fiches envoyées, coût)")
+        for s in data["sources"]:
+            if s["cost_per_hit"] is not None:
+                per_hit = f", {s['cost_per_hit']:.4f} $ par ≥ {data['min_score']}/10"
+            else:
+                per_hit = f", rien ≥ {data['min_score']}/10 pour ce coût" if s["cost"] else ""
+            lines.append(f"  • {html.escape(str(s['source']))}: {s['stored']} stocké(s), {s['hits']} ≥ "
+                         f"{data['min_score']}/10, {s['sent']} fiche(s), {s['cost']:.4f} ${per_hit}")
     if data["top"]:
         lines.append("🏆 <b>Top 3</b>")
         for rank, item in enumerate(data["top"], 1):

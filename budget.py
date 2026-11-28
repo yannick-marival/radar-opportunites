@@ -21,10 +21,25 @@ import database
 
 # Coût Apify des runs lancés pendant le passage en cours (pas encore dans run_costs)
 SESSION: Dict[str, float] = {"apify_usd": 0.0}
+# Part de ce coût (Apify et LLM) attribuée à chaque source (« Reddit », « X »...), pour le
+# décompte par source du bilan du dimanche (table source_costs)
+SESSION_SOURCES: Dict[str, Dict[str, float]] = {}
+UNATTRIBUTED = "non attribué"
 
 
 def reset_session() -> None:
     SESSION["apify_usd"] = 0.0
+    SESSION_SOURCES.clear()
+
+
+def _source(source: str) -> Dict[str, float]:
+    return SESSION_SOURCES.setdefault(source, {"apify": 0.0, "llm": 0.0})
+
+
+def add_source_llm(source: str, cost_usd: float) -> None:
+    """Coût LLM d'un élément analysé, attribué à sa source."""
+    if cost_usd > 0:
+        _source(source)["llm"] += cost_usd
 
 
 def apify_run_cost(run: Optional[Dict[str, Any]], cap_usd: Optional[float]) -> float:
@@ -35,9 +50,12 @@ def apify_run_cost(run: Optional[Dict[str, Any]], cap_usd: Optional[float]) -> f
     return float(cap_usd or 0.0)
 
 
-def add_apify_cost(run: Optional[Dict[str, Any]], cap_usd: Optional[float], label: str) -> float:
-    """Ajoute le coût du run au passage en cours et le retourne."""
+def add_apify_cost(run: Optional[Dict[str, Any]], cap_usd: Optional[float], label: str,
+                   source: Optional[str] = None) -> float:
+    """Ajoute le coût du run au passage en cours (et à sa source, si donnée) et le retourne."""
     cost = apify_run_cost(run, cap_usd)
+    if source:
+        _source(source)["apify"] += cost
     if (run or {}).get("usageTotalUsd") is None:
         print(f"  ⚠️ {label}: coût réel non renvoyé par Apify, "
               + (f"plafond de {cap_usd} $ compté" if cap_usd else "run sans plafond, rien compté"))
@@ -61,7 +79,16 @@ def apify_blocked(planned_usd: float, label: str) -> bool:
     return True
 
 
-def record_run(mode: str, llm_cost_usd: float, items_analyzed: int, alerts_sent: int) -> None:
-    """Enregistre le passage (coût Apify du passage en cours) puis remet le compteur à zéro."""
+def record_run(mode: str, llm_cost_usd: float, items_analyzed: int, alerts_sent: int,
+               default_source: Optional[str] = None) -> None:
+    """Enregistre le passage (coût Apify du passage en cours) et sa part par source, puis
+    remet les compteurs à zéro. Le coût non attribué va à default_source (ex: « TikTok »
+    pour --ecommerce), sinon à « non attribué »."""
+    apify_rest = SESSION["apify_usd"] - sum(c["apify"] for c in SESSION_SOURCES.values())
+    llm_rest = float(llm_cost_usd or 0) - sum(c["llm"] for c in SESSION_SOURCES.values())
+    rest = _source(default_source or UNATTRIBUTED)
+    rest["apify"] += max(apify_rest, 0.0)
+    rest["llm"] += max(llm_rest, 0.0)
     database.record_run_cost(mode, SESSION["apify_usd"], llm_cost_usd, items_analyzed, alerts_sent)
+    database.record_source_costs(mode, {s: c for s, c in SESSION_SOURCES.items() if c["apify"] or c["llm"]})
     reset_session()

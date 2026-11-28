@@ -277,7 +277,7 @@ def collect_reddit_apify() -> List[Dict[str, Any]]:
         if not run:
             print(f"  ⚠️ {label}: aucun run renvoyé, Reddit ignoré")
             return []
-        cost = budget.add_apify_cost(run, cap, label)
+        cost = budget.add_apify_cost(run, cap, label, source="Reddit")
         if run.get("status") != "SUCCEEDED":
             print(f"  ⚠️ {label}: run terminé avec le statut {run.get('status')}, Reddit ignoré")
             return []
@@ -381,7 +381,7 @@ def collect_x_apify(now: Optional[datetime] = None) -> List[Dict[str, Any]]:
             if not run:
                 print(f"  ⚠️ {label}: aucun run renvoyé, famille {X_COMMUNITIES[kind]} ignorée")
                 continue
-            cost = budget.add_apify_cost(run, cap, label)
+            cost = budget.add_apify_cost(run, cap, label, source=X_SOURCE)
             if run.get("status") != "SUCCEEDED":
                 print(f"  ⚠️ {label}: run terminé avec le statut {run.get('status')}, "
                       f"famille {X_COMMUNITIES[kind]} ignorée")
@@ -860,7 +860,12 @@ def _trends_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, int]
     probe = ArbitrageProbe(dry_run)
     affiliates = affiliate_matcher.load_affiliates()
     last_call = None
+    llm_spent = (lambda: 0.0) if dry_run else (lambda: client.total_cost)
+    current, mark = None, llm_spent()
     for post in candidates:
+        if current:  # coût LLM (analyse et kit) du post précédent, attribué à sa source
+            budget.add_source_llm(current, llm_spent() - mark)
+        current, mark = post["source"], llm_spent()
         if not dry_run and last_call is not None:
             pause = config.ECOMMERCE_LLM_MIN_INTERVAL_SECS - (time.monotonic() - last_call)
             if pause > 0:
@@ -893,6 +898,8 @@ def _trends_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, int]
             if paths:
                 database.set_launch_kit("trends", post["id"], paths)
         database.mark_seen(SEEN_PREFIX + post["id"], "trends_analysed", f"score {analysis['score']}/10")
+    if current:
+        budget.add_source_llm(current, llm_spent() - mark)
     stats["notified"] = notify_trends(dry_run=dry_run)
     cost = 0.0 if dry_run else client.total_cost
     print(f"📊 Tendances: {stats['collected']} post(s) collecté(s), {info['kept']} retenu(s) par le pré-filtre, "

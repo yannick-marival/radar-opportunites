@@ -657,6 +657,31 @@ def record_run_cost(mode: str, apify_cost_usd: float, llm_cost_usd: float,
         conn.commit()
 
 
+def _ensure_source_costs(conn):
+    """Table source_costs: part du coût d'un passage par source (bilan du dimanche)."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS source_costs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            mode TEXT NOT NULL,
+            source TEXT NOT NULL,
+            apify_cost_usd REAL NOT NULL DEFAULT 0,
+            llm_cost_usd REAL NOT NULL DEFAULT 0
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_source_costs_timestamp ON source_costs(timestamp)")
+
+
+def record_source_costs(mode: str, costs: Dict[str, Dict[str, float]]):
+    """Une ligne par source du passage: {source: {"apify": $, "llm": $}} (date UTC)."""
+    with get_db() as conn:
+        _ensure_source_costs(conn)
+        conn.executemany("""
+            INSERT INTO source_costs (mode, source, apify_cost_usd, llm_cost_usd) VALUES (?, ?, ?, ?)
+        """, [(mode, source, float(c.get("apify") or 0), float(c.get("llm") or 0)) for source, c in costs.items()])
+        conn.commit()
+
+
 def costs_since_days(days: int) -> float:
     """Dépense totale (Apify + LLM) des passages des `days` derniers jours."""
     with get_db() as conn:

@@ -453,7 +453,8 @@ def _run_ecommerce(dry_run: bool) -> Dict[str, int]:
     finally:
         if not dry_run:
             # Même après une erreur: un run Apify lancé est facturé et compte dans le budget
-            budget.record_run("ecommerce", client.total_cost, stats["analysed"], stats["notified"])
+            budget.record_run("ecommerce", client.total_cost, stats["analysed"], stats["notified"],
+                              default_source="TikTok")
             print(f"💰 Budget: {database.costs_since_days(7):.4f} $ dépensés sur 7 jours, plafond "
                   f"{config.WEEKLY_MAX_BUDGET_USD:.2f} $ (WEEKLY_MAX_BUDGET_USD)")
 
