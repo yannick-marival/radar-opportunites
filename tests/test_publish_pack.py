@@ -42,7 +42,7 @@ def test_storefront_falls_back_to_the_default_link(affiliate, url, default):
 def test_storefront_default_is_the_configured_link():
     assert config.DEFAULT_STOREFRONT_URL == "https://beacons.ai/test-vitrine"          # conftest
     assert all(url.startswith("https://") for _, url in config.PUBLISH_LINKS)
-    assert [label for label, _ in config.PUBLISH_LINKS] == ["CapCut", "TikTok", "YouTube Studio"]
+    assert [label for label, _ in config.PUBLISH_LINKS] == ["CapCut", "TikTok", "YouTube Studio", "Instagram"]
 
 
 # --- Pack vidéo sur la fiche -----------------------------------------------------------------
@@ -57,7 +57,9 @@ def test_pack_section_is_ready_to_copy_and_escaped():
     assert text.endswith('🔗 <b>Vitrine :</b> <a href="https://beacons.ai/test-vitrine?utm_source=tiktok'
                          '&amp;utm_medium=video&amp;utm_campaign=radar">TikTok</a> · '
                          '<a href="https://beacons.ai/test-vitrine?utm_source=youtube'
-                         '&amp;utm_medium=video&amp;utm_campaign=radar">YouTube</a>')
+                         '&amp;utm_medium=video&amp;utm_campaign=radar">YouTube</a> · '
+                         '<a href="https://beacons.ai/test-vitrine?utm_source=instagram'
+                         '&amp;utm_medium=video&amp;utm_campaign=radar">Instagram</a>')
 
 
 def test_old_cards_build_the_pack_from_the_script():
@@ -78,12 +80,14 @@ def test_matched_label_is_shown_but_not_the_generic_one():
 
 
 def test_beacons_storefront_gets_one_tracked_link_per_platform():
-    assert config.STOREFRONT_UTM_SOURCES == (("TikTok", "tiktok"), ("YouTube", "youtube"))
+    assert config.STOREFRONT_UTM_SOURCES == (("TikTok", "tiktok"), ("YouTube", "youtube"), ("Instagram", "instagram"))
     links = ecommerce_telegram.storefront_links("https://beacons.ai/moi#auto", 7)
     assert links == ('<a href="https://beacons.ai/moi?utm_source=tiktok&amp;utm_medium=video'
                      '&amp;utm_campaign=radar-7#auto">TikTok</a> · '
                      '<a href="https://beacons.ai/moi?utm_source=youtube&amp;utm_medium=video'
-                     '&amp;utm_campaign=radar-7#auto">YouTube</a>')
+                     '&amp;utm_campaign=radar-7#auto">YouTube</a> · '
+                     '<a href="https://beacons.ai/moi?utm_source=instagram&amp;utm_medium=video'
+                     '&amp;utm_campaign=radar-7#auto">Instagram</a>')
 
 
 def test_non_beacons_storefront_stays_a_single_untracked_link():
@@ -97,7 +101,8 @@ def test_publish_line_links_the_free_tools():
     line = ecommerce_telegram.publish_line()
     assert line == ('🚀 <b>Publier :</b> <a href="https://www.capcut.com/editor">CapCut</a> · '
                     '<a href="https://www.tiktok.com/tiktokstudio/upload">TikTok</a> · '
-                    '<a href="https://studio.youtube.com">YouTube Studio</a>')
+                    '<a href="https://studio.youtube.com">YouTube Studio</a> · '
+                    '<a href="https://www.instagram.com/">Instagram</a>')
 
 
 def test_product_card_carries_the_pack_between_why_now_and_the_source():

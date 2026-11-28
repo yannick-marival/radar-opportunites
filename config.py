@@ -316,15 +316,16 @@ GUARD_LOW_GAIN_MAX_SCORE = 6
 # « Potentiel Boutique » si marge nette prudente > 12 CHF ET marché CH/FR vierge, sinon « Affiliation rapide »
 BOUTIQUE_MIN_NET_MARGIN_CHF = 12.0
 # Suivi UTM ajouté au lien vitrine Beacons des fiches (utm_campaign = radar-<id de la fiche>).
-# Un lien par plateforme (libellé, utm_source) pour distinguer les clics TikTok et YouTube dans Beacons.
+# Un lien par plateforme (libellé, utm_source) pour distinguer les clics TikTok, YouTube et Instagram dans Beacons.
 STOREFRONT_UTM = {"utm_medium": "video"}
-STOREFRONT_UTM_SOURCES = (("TikTok", "tiktok"), ("YouTube", "youtube"))
+STOREFRONT_UTM_SOURCES = (("TikTok", "tiktok"), ("YouTube", "youtube"), ("Instagram", "instagram"))
 # Pack de publication des fiches Telegram (lot 6). Vitrine quand affiliates.json est
 # absent (GitHub Actions) ou qu'aucune règle ne correspond.
 DEFAULT_STOREFRONT_URL = os.getenv("DEFAULT_STOREFRONT_URL") or "https://beacons.ai/yanpolak"
 PUBLISH_LINKS = [("CapCut", "https://www.capcut.com/editor"),
                  ("TikTok", "https://www.tiktok.com/tiktokstudio/upload"),
-                 ("YouTube Studio", "https://studio.youtube.com")]
+                 ("YouTube Studio", "https://studio.youtube.com"),
+                 ("Instagram", "https://www.instagram.com/")]
 # Voix off MP3 gratuite (edge-tts) envoyée après chaque fiche >= VOICE_OVER_MIN_SCORE
 VOICE_OVER_AUDIO = (os.getenv("VOICE_OVER_AUDIO") or "true").strip().lower() in ("1", "true", "yes", "oui")
 VOICE_OVER_MIN_SCORE = 7

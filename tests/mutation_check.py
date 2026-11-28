@@ -1693,7 +1693,7 @@ MUTATIONS = [
     ("UTM sur tous les liens", "ecommerce_telegram.py", "    if not is_beacons(url):\n        return url\n", "", "tests/test_viral_object_detector.py"),
     ("UTM sans id de fiche", "ecommerce_telegram.py", "{storefront_links(shop['url'], item.get('id'))}", "{storefront_links(shop['url'])}", "tests/test_viral_object_detector.py"),
     ("UTM source ignorée", "ecommerce_telegram.py", "_link(with_utm(url, product_id, source), label)", "_link(with_utm(url, product_id), label)", "tests/test_publish_pack.py"),
-    ("vitrine: un seul lien plateforme", "config.py", "((\"TikTok\", \"tiktok\"), (\"YouTube\", \"youtube\"))", "((\"TikTok\", \"tiktok\"),)", "tests/test_publish_pack.py"),
+    ("vitrine: un seul lien plateforme", "config.py", "((\"TikTok\", \"tiktok\"), (\"YouTube\", \"youtube\"), (\"Instagram\", \"instagram\"))", "((\"TikTok\", \"tiktok\"),)", "tests/test_publish_pack.py"),
     ("vitrine Amazon dédoublée", "ecommerce_telegram.py", "    if not is_beacons(url):\n        return _link(url, url)\n", "", "tests/test_publish_pack.py"),
     ("bilan sans publiées", "weekly_report.py", "COALESCE(SUM(published_at IS NOT NULL), 0) AS published", "0 AS published", "tests/test_viral_object_detector.py"),
     ("prix llama 70b à 0", "llm_client.py", "(\"groq\", \"llama-3.3-70b-versatile\"): (0.59, 0.79),", "(\"groq\", \"llama-3.3-70b-versatile\"): (0.0, 0.0),", "tests/test_viral_object_detector.py"),

@@ -282,9 +282,9 @@ def test_storefront_utm_source_per_platform():
 
 def test_card_storefront_link_carries_the_product_campaign():
     message = ecommerce_telegram.format_product_message(_product(id=12))
-    assert message.count("utm_campaign=radar-12") == 2
-    assert "utm_source=tiktok" in message and "utm_source=youtube" in message
-    assert ">TikTok</a> · <a" in message and ">YouTube</a>" in message
+    assert message.count("utm_campaign=radar-12") == 3
+    assert all(f"utm_source={s}" in message for s in ("tiktok", "youtube", "instagram"))
+    assert ">TikTok</a> · <a" in message and ">YouTube</a> · <a" in message and ">Instagram</a>" in message
 
 
 def test_weekly_report_shows_sent_vs_published():
