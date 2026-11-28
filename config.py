@@ -241,6 +241,18 @@ TRENDS_REDDIT_VIA_APIFY = (os.getenv("TRENDS_REDDIT_VIA_APIFY") or "false").stri
 TRENDS_APIFY_REDDIT_POSTS_PER_SUB = int(os.getenv("TRENDS_APIFY_REDDIT_POSTS_PER_SUB") or "15")
 TRENDS_APIFY_REDDIT_MAX_CHARGE_USD = float(os.getenv("TRENDS_APIFY_REDDIT_MAX_CHARGE_USD") or "0.15")
 TRENDS_REDDIT_LISTINGS = ["hot", "new"]
+# X (Twitter) via l'Actor X d'Apify (APIFY_ACTORS["x_twitter"], payé au tweet), PAYANT et
+# désactivé par défaut. Un run par famille (produits / idées d'outils), TRENDS_X_ITEMS_PER_QUERY
+# tweets par requête (20 au minimum pour l'Actor), plafond TRENDS_X_MAX_CHARGE_USD par passage.
+TRENDS_X_VIA_APIFY = (os.getenv("TRENDS_X_VIA_APIFY") or "false").strip().lower() in ("1", "true", "yes", "oui")
+TRENDS_X_PRODUCT_QUERIES = _csv(os.getenv("TRENDS_X_PRODUCT_QUERIES")
+                                or "tiktok made me buy it,best purchase this year,where can I buy")
+TRENDS_X_SAAS_QUERIES = _csv(os.getenv("TRENDS_X_SAAS_QUERIES")
+                             or "someone should build,is there an app that,I would pay for a tool")
+TRENDS_X_ITEMS_PER_QUERY = max(20, int(os.getenv("TRENDS_X_ITEMS_PER_QUERY") or "20"))
+TRENDS_X_MAX_CHARGE_USD = float(os.getenv("TRENDS_X_MAX_CHARGE_USD") or "0.06")
+TRENDS_X_MIN_LIKES = 50                  # X: likes >= 50 ...
+TRENDS_X_MIN_REPLIES = 10                # ... ou >= 10 réponses
 TRENDS_REDDIT_LIMIT = 25                 # posts par liste
 TRENDS_HN_LISTS = [("showstories", "Show HN"), ("askstories", "Ask HN")]
 TRENDS_HN_MAX_ITEMS = 30                 # items lus par liste (un appel chacun)

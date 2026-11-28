@@ -81,6 +81,7 @@ SUGGEST_URL = "https://suggestqueries.google.com/complete/search"
 PRODUCT_HUNT = "Product Hunt"
 GOOGLE_NEWS = "Google News"
 GOOGLE_TRENDS = "Google Trends"
+X_SOURCE = "X"
 RSS_SOURCES = (PRODUCT_HUNT, GOOGLE_NEWS, GOOGLE_TRENDS)  # sans votes ni commentaires
 KIND_EVENT = "evenement"  # sujet Google Trends: événement, jeu, sortie, saison
 ATOM = "{http://www.w3.org/2005/Atom}"
@@ -294,6 +295,113 @@ def collect_reddit_apify() -> List[Dict[str, Any]]:
     return posts
 
 
+# --- X (repli payant via Apify, opt-in) -----------------------------------------------
+
+X_COMMUNITIES = {"produit": "produits viraux", "saas": "idées d'outils"}
+
+
+def _x_created(value: Any) -> Optional[datetime]:
+    """« Thu Oct 17 09:30:41 +0000 2024 » (format X) ou ISO 8601 -> datetime UTC, sinon None."""
+    text = str(value or "").strip()
+    for parse in (lambda s: datetime.strptime(s, "%a %b %d %H:%M:%S %z %Y"),
+                  lambda s: datetime.fromisoformat(s.replace("Z", "+00:00"))):
+        try:
+            created = parse(text)
+        except ValueError:
+            continue
+        return created if created.tzinfo else created.replace(tzinfo=timezone.utc)
+    return None
+
+
+def x_search_term(query: str, now: datetime) -> str:
+    """Recherche X: phrase exacte, anglais, sans réponses ni retweets, assez de likes, récente."""
+    since = (now - timedelta(hours=config.TRENDS_MAX_AGE_HOURS)).strftime("%Y-%m-%d")
+    phrase = query.replace('"', "").strip()
+    return (f'"{phrase}" lang:en -filter:replies -filter:nativeretweets '
+            f"min_faves:{config.TRENDS_X_MIN_LIKES} since:{since}")
+
+
+def normalize_x_tweet(item: Dict[str, Any], kind: str) -> Optional[Dict[str, Any]]:
+    """Tweet de l'Actor -> tendance. None pour une réponse, un retweet, sans id ni date.
+    L'auteur n'est jamais lu."""
+    if item.get("type") not in (None, "tweet") or item.get("isReply") or item.get("isRetweet"):
+        return None
+    url = str(item.get("url") or item.get("twitterUrl") or "").split("?")[0]
+    external_id = scrapers.x_external_id(url)
+    created = _x_created(item.get("createdAt"))
+    text = " ".join(str(item.get("text") or "").split())
+    if not external_id or created is None or not text:
+        return None
+    try:
+        likes, replies = int(item.get("likeCount") or 0), int(item.get("replyCount") or 0)
+    except (TypeError, ValueError):
+        return None
+    return {
+        "id": external_id, "source": X_SOURCE, "community": X_COMMUNITIES[kind], "kind": kind,
+        "url": url, "title": scrapers.truncate_text(text, 200),
+        "text": scrapers.truncate_text(text, MAX_LLM_CHARS),
+        "points": likes, "comments": replies, "created": created,
+    }
+
+
+def collect_x_apify(now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+    """Un run de l'Actor X par famille (TRENDS_X_PRODUCT_QUERIES, TRENDS_X_SAAS_QUERIES),
+    TRENDS_X_ITEMS_PER_QUERY tweets par requête, plafond TRENDS_X_MAX_CHARGE_USD partagé
+    entre les runs, coupe-circuit hebdomadaire. Sans token, budget dépassé ou erreur:
+    avertissement, famille ignorée, le reste continue."""
+    label = "X (Apify, repli payant)"
+    if not config.APIFY_TOKEN:
+        print(f"  ⚠️ {label}: APIFY_API_TOKEN absent, X ignoré")
+        return []
+    now = now or datetime.now(timezone.utc)
+    families = [(kind, queries) for kind, queries in (("produit", config.TRENDS_X_PRODUCT_QUERIES),
+                                                      ("saas", config.TRENDS_X_SAAS_QUERIES)) if queries]
+    if not families:
+        return []
+    cap = round(config.TRENDS_X_MAX_CHARGE_USD / len(families), 4)
+    per_query = config.TRENDS_X_ITEMS_PER_QUERY
+    posts, ids = [], set()
+    for kind, queries in families:
+        max_items = len(queries) * per_query
+        print(f"  🐦 {label}: {len(queries)} requête(s) {X_COMMUNITIES[kind]}, {per_query} tweets par requête, "
+              f"plafond {cap} $...")
+        if budget.apify_blocked(cap, label):
+            return posts
+        try:
+            client = scrapers.ApifyClient(config.APIFY_TOKEN)
+            run = client.actor(config.APIFY_ACTORS["x_twitter"]).call(
+                run_input={"searchTerms": [x_search_term(q, now) for q in queries],
+                           "maxItems": per_query, "queryType": "Latest"},
+                max_items=max_items,
+                max_total_charge_usd=Decimal(str(cap)),
+                timeout_secs=config.APIFY_REDDIT_TIMEOUT_SECS,
+                wait_secs=config.APIFY_REDDIT_TIMEOUT_SECS + 30,
+                logger=None,
+            )
+            if not run:
+                print(f"  ⚠️ {label}: aucun run renvoyé, famille {X_COMMUNITIES[kind]} ignorée")
+                continue
+            cost = budget.add_apify_cost(run, cap, label)
+            if run.get("status") != "SUCCEEDED":
+                print(f"  ⚠️ {label}: run terminé avec le statut {run.get('status')}, "
+                      f"famille {X_COMMUNITIES[kind]} ignorée")
+                continue
+            dataset_id = run.get("defaultDatasetId")
+            items = list(client.dataset(dataset_id).list_items(limit=max_items).items) if dataset_id else []
+        except Exception as e:
+            print(f"  ⚠️ {label}: erreur {scrapers._error_text(e)}, famille {X_COMMUNITIES[kind]} ignorée")
+            continue
+        kept = 0
+        for item in items:
+            post = normalize_x_tweet(item, kind)
+            if post and post["id"] not in ids:
+                ids.add(post["id"])
+                posts.append(post)
+                kept += 1
+        print(f"  🐦 {label}: {kept} tweet(s) {X_COMMUNITIES[kind]} sur {len(items)} élément(s), coût {cost:.4f} $")
+    return posts
+
+
 # --- Hacker News (API officielle Firebase) ----------------------------------------
 
 def normalize_hn_item(item: Dict[str, Any], community: str) -> Optional[Dict[str, Any]]:
@@ -487,12 +595,14 @@ def collect_google_trends() -> List[Dict[str, Any]]:
 def collect_all() -> List[Dict[str, Any]]:
     """Toutes les sources: chacune gère ses erreurs, aucune n'arrête les autres."""
     return (collect_reddit() + collect_hn() + collect_product_hunt() + collect_google_news()
-            + collect_google_trends())
+            + collect_google_trends() + (collect_x_apify() if config.TRENDS_X_VIA_APIFY else []))
 
 
 # --- Pré-filtre --------------------------------------------------------------------
 
 def engaging(post: Dict[str, Any]) -> bool:
+    if post["source"] == X_SOURCE:
+        return post["points"] >= config.TRENDS_X_MIN_LIKES or post["comments"] >= config.TRENDS_X_MIN_REPLIES
     if post["source"] == "Reddit":
         return post["points"] >= config.TRENDS_REDDIT_MIN_SCORE or post["comments"] >= config.TRENDS_REDDIT_MIN_COMMENTS
     return post["points"] >= config.TRENDS_HN_MIN_SCORE
@@ -546,6 +656,8 @@ def engagement_text(post: Dict[str, Any]) -> str:
         return f"environ {post['points']}+ recherches"
     if post["source"] in RSS_SOURCES:
         return "flux RSS, sans votes"
+    if post["source"] == X_SOURCE:
+        return f"{post['points']} likes, {post['comments']} réponses"
     return f"{post['points']} points, {post['comments']} commentaires"
 
 
