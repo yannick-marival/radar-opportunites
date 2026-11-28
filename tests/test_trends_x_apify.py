@@ -105,3 +105,18 @@ def test_no_token_budget_or_failure_skips_x(apify, monkeypatch, capsys):
     failed = apify(run={"status": "FAILED", "usageTotalUsd": 0.001})
     assert trends.collect_x_apify(now=NOW) == [] and len([c for c in failed.calls if "actor" in c]) == 2
     assert "statut FAILED" in capsys.readouterr().out
+
+
+def test_tool_ideas_use_a_lower_like_threshold(apify):
+    fake = apify()
+    trends.collect_x_apify(now=NOW)
+    runs = [c for c in fake.calls if "actor" in c]
+    assert "min_faves:50 " in runs[0]["run_input"]["searchTerms"][0]           # produits viraux
+    assert all("min_faves:10 " in t for t in runs[1]["run_input"]["searchTerms"])  # idées d'outils
+    tweet = {"id": "x:9", "source": "X", "points": 12, "comments": 0}
+    assert trends.engaging({**tweet, "kind": "saas"}) and not trends.engaging({**tweet, "kind": "produit"})
+
+
+def test_x_items_of_an_aborted_run_are_kept(apify):
+    apify(run={"status": "ABORTED", "defaultDatasetId": "ds", "usageTotalUsd": 0.03})
+    assert [p["id"] for p in trends.collect_x_apify(now=NOW)][:1] == ["x:1860000000000000001"]

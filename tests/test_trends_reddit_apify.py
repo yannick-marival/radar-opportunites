@@ -101,3 +101,12 @@ def test_apify_posts_go_through_the_reddit_prefilter(apify):
     now = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
     kept = trends.prefilter(posts, now=now)
     assert [p["id"] for p in kept] == ["reddit:1abc23", "reddit:2def45"]   # score >= 40
+
+
+@pytest.mark.parametrize("status", ["ABORTED", "TIMED-OUT"])
+def test_items_of_a_run_stopped_by_the_charge_cap_are_kept(apify, capsys, status):
+    apify(run={"status": status, "defaultDatasetId": "ds", "usageTotalUsd": 0.15})
+    posts = trends.collect_reddit()
+    assert [p["id"] for p in posts] == ["reddit:1abc23", "reddit:2def45"]   # déjà facturés: gardés
+    assert budget.SESSION["apify_usd"] == 0.15
+    assert f"run arrêté ({status}, plafond de facturation ou délai)" in capsys.readouterr().out

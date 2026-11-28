@@ -278,8 +278,7 @@ def collect_reddit_apify() -> List[Dict[str, Any]]:
             print(f"  ⚠️ {label}: aucun run renvoyé, Reddit ignoré")
             return []
         cost = budget.add_apify_cost(run, cap, label, source="Reddit")
-        if run.get("status") != "SUCCEEDED":
-            print(f"  ⚠️ {label}: run terminé avec le statut {run.get('status')}, Reddit ignoré")
+        if run.get("status") != "SUCCEEDED" and not apify_partial(run, label, "Reddit"):
             return []
         items = scrapers._reddit_items(client, run, max_items)
     except Exception as e:
@@ -313,12 +312,30 @@ def _x_created(value: Any) -> Optional[datetime]:
     return None
 
 
-def x_search_term(query: str, now: datetime) -> str:
+def x_min_likes(kind: str) -> int:
+    """Seuil de likes X: plus bas pour les idées d'outils (0 tweet à 50 likes, constaté le 2026-11-28)."""
+    return config.TRENDS_X_SAAS_MIN_LIKES if kind == "saas" else config.TRENDS_X_MIN_LIKES
+
+
+def apify_partial(run: Dict[str, Any], label: str, what: str) -> bool:
+    """True si un run non réussi a pu laisser des éléments déjà facturés à garder: arrêté
+    par le plafond de facturation (ABORTED, constaté le 2026-11-28: 17 posts Reddit payés
+    0,15 $ puis jetés) ou délai dépassé (TIMED-OUT). Sinon avertissement et False."""
+    status = run.get("status")
+    if status in ("ABORTED", "TIMED-OUT"):
+        print(f"  ⚠️ {label}: run arrêté ({status}, plafond de facturation ou délai), "
+              f"éléments déjà collectés et facturés gardés")
+        return True
+    print(f"  ⚠️ {label}: run terminé avec le statut {status}, {what} ignoré(e)")
+    return False
+
+
+def x_search_term(query: str, now: datetime, kind: str = "produit") -> str:
     """Recherche X: phrase exacte, anglais, sans réponses ni retweets, assez de likes, récente."""
     since = (now - timedelta(hours=config.TRENDS_MAX_AGE_HOURS)).strftime("%Y-%m-%d")
     phrase = query.replace('"', "").strip()
     return (f'"{phrase}" lang:en -filter:replies -filter:nativeretweets '
-            f"min_faves:{config.TRENDS_X_MIN_LIKES} since:{since}")
+            f"min_faves:{x_min_likes(kind)} since:{since}")
 
 
 def normalize_x_tweet(item: Dict[str, Any], kind: str) -> Optional[Dict[str, Any]]:
@@ -370,7 +387,7 @@ def collect_x_apify(now: Optional[datetime] = None) -> List[Dict[str, Any]]:
         try:
             client = scrapers.ApifyClient(config.APIFY_TOKEN)
             run = client.actor(config.APIFY_ACTORS["x_twitter"]).call(
-                run_input={"searchTerms": [x_search_term(q, now) for q in queries],
+                run_input={"searchTerms": [x_search_term(q, now, kind) for q in queries],
                            "maxItems": per_query, "queryType": "Latest"},
                 max_items=max_items,
                 max_total_charge_usd=Decimal(str(cap)),
@@ -382,9 +399,7 @@ def collect_x_apify(now: Optional[datetime] = None) -> List[Dict[str, Any]]:
                 print(f"  ⚠️ {label}: aucun run renvoyé, famille {X_COMMUNITIES[kind]} ignorée")
                 continue
             cost = budget.add_apify_cost(run, cap, label, source=X_SOURCE)
-            if run.get("status") != "SUCCEEDED":
-                print(f"  ⚠️ {label}: run terminé avec le statut {run.get('status')}, "
-                      f"famille {X_COMMUNITIES[kind]} ignorée")
+            if run.get("status") != "SUCCEEDED" and not apify_partial(run, label, f"famille {X_COMMUNITIES[kind]}"):
                 continue
             dataset_id = run.get("defaultDatasetId")
             items = list(client.dataset(dataset_id).list_items(limit=max_items).items) if dataset_id else []
@@ -602,7 +617,7 @@ def collect_all() -> List[Dict[str, Any]]:
 
 def engaging(post: Dict[str, Any]) -> bool:
     if post["source"] == X_SOURCE:
-        return post["points"] >= config.TRENDS_X_MIN_LIKES or post["comments"] >= config.TRENDS_X_MIN_REPLIES
+        return post["points"] >= x_min_likes(post["kind"]) or post["comments"] >= config.TRENDS_X_MIN_REPLIES
     if post["source"] == "Reddit":
         return post["points"] >= config.TRENDS_REDDIT_MIN_SCORE or post["comments"] >= config.TRENDS_REDDIT_MIN_COMMENTS
     return post["points"] >= config.TRENDS_HN_MIN_SCORE

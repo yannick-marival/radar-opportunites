@@ -252,6 +252,7 @@ TRENDS_X_SAAS_QUERIES = _csv(os.getenv("TRENDS_X_SAAS_QUERIES")
 TRENDS_X_ITEMS_PER_QUERY = max(20, int(os.getenv("TRENDS_X_ITEMS_PER_QUERY") or "20"))
 TRENDS_X_MAX_CHARGE_USD = float(os.getenv("TRENDS_X_MAX_CHARGE_USD") or "0.06")
 TRENDS_X_MIN_LIKES = 50                  # X: likes >= 50 ...
+TRENDS_X_SAAS_MIN_LIKES = 10             # (idées d'outils: >= 10, ces tweets ont peu de likes)
 TRENDS_X_MIN_REPLIES = 10                # ... ou >= 10 réponses
 TRENDS_REDDIT_LIMIT = 25                 # posts par liste
 TRENDS_HN_LISTS = [("showstories", "Show HN"), ("askstories", "Ask HN")]
