@@ -274,9 +274,17 @@ def test_storefront_utm(url, product_id, expected):
     assert ecommerce_telegram.with_utm(url, product_id) == expected
 
 
+def test_storefront_utm_source_per_platform():
+    assert (ecommerce_telegram.with_utm("https://beacons.ai/moi", 4, "youtube")
+            == "https://beacons.ai/moi?utm_source=youtube&utm_medium=video&utm_campaign=radar-4")
+    assert ecommerce_telegram.with_utm("https://www.amazon.fr/dp/B0", 4, "youtube") == "https://www.amazon.fr/dp/B0"
+
+
 def test_card_storefront_link_carries_the_product_campaign():
     message = ecommerce_telegram.format_product_message(_product(id=12))
-    assert "utm_campaign=radar-12" in message and ">https://beacons.ai/test-vitrine</a>" in message
+    assert message.count("utm_campaign=radar-12") == 2
+    assert "utm_source=tiktok" in message and "utm_source=youtube" in message
+    assert ">TikTok</a> · <a" in message and ">YouTube</a>" in message
 
 
 def test_weekly_report_shows_sent_vs_published():

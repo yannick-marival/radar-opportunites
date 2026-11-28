@@ -641,8 +641,9 @@ AFFILIATE = {"url": "https://beacons.ai/moi#bureau", "label": "Bureau & Tech", "
 def test_card_shows_the_matched_storefront_in_the_video_pack():
     message = ecommerce_telegram.format_product_message(_product(), AFFILIATE)
     assert ('🔗 <b>Vitrine (Bureau &amp; Tech) :</b> '
-            '<a href="https://beacons.ai/moi?utm_source=tiktok&amp;utm_medium=video&amp;utm_campaign=radar#bureau">'
-            'https://beacons.ai/moi#bureau</a>') in message
+            '<a href="https://beacons.ai/moi?utm_source=tiktok&amp;utm_medium=video&amp;utm_campaign=radar#bureau">TikTok</a> · '
+            '<a href="https://beacons.ai/moi?utm_source=youtube&amp;utm_medium=video&amp;utm_campaign=radar#bureau">YouTube</a>'
+            ) in message
     assert "test-vitrine" not in message
     assert message.index("PACK VIDÉO") < message.index("Vitrine (Bureau") < message.index("Vérifier en 1 clic")
 
@@ -650,7 +651,8 @@ def test_card_shows_the_matched_storefront_in_the_video_pack():
 def test_card_without_affiliate_uses_the_default_storefront():
     message = ecommerce_telegram.format_product_message(_product())
     assert ('🔗 <b>Vitrine :</b> <a href="https://beacons.ai/test-vitrine?utm_source=tiktok&amp;utm_medium=video'
-            '&amp;utm_campaign=radar">https://beacons.ai/test-vitrine</a>'
+            '&amp;utm_campaign=radar">TikTok</a> · <a href="https://beacons.ai/test-vitrine?utm_source=youtube'
+            '&amp;utm_medium=video&amp;utm_campaign=radar">YouTube</a>'
             in message)
     assert "aliexpress.com/wholesale" in message
 

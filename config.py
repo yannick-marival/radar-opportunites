@@ -315,8 +315,10 @@ GUARD_MIN_GAIN_PER_SALE = float(os.getenv("GUARD_MIN_GAIN_PER_SALE") or "2")
 GUARD_LOW_GAIN_MAX_SCORE = 6
 # « Potentiel Boutique » si marge nette prudente > 12 CHF ET marché CH/FR vierge, sinon « Affiliation rapide »
 BOUTIQUE_MIN_NET_MARGIN_CHF = 12.0
-# Suivi UTM ajouté au lien vitrine Beacons des fiches (utm_campaign = radar-<id de la fiche>)
-STOREFRONT_UTM = {"utm_source": "tiktok", "utm_medium": "video"}
+# Suivi UTM ajouté au lien vitrine Beacons des fiches (utm_campaign = radar-<id de la fiche>).
+# Un lien par plateforme (libellé, utm_source) pour distinguer les clics TikTok et YouTube dans Beacons.
+STOREFRONT_UTM = {"utm_medium": "video"}
+STOREFRONT_UTM_SOURCES = (("TikTok", "tiktok"), ("YouTube", "youtube"))
 # Pack de publication des fiches Telegram (lot 6). Vitrine quand affiliates.json est
 # absent (GitHub Actions) ou qu'aucune règle ne correspond.
 DEFAULT_STOREFRONT_URL = os.getenv("DEFAULT_STOREFRONT_URL") or "https://beacons.ai/yanpolak"

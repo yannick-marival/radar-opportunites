@@ -123,21 +123,35 @@ def pack_section(item: Dict[str, Any], affiliate: Optional[Dict[str, Any]] = Non
             lines.append(f"{emoji} <b>{label} :</b> <code>{html.escape(text)}</code>")
     shop = affiliate_matcher.storefront(affiliate)
     label = "" if shop["default"] or shop["label"] == "Vitrine" else f" ({html.escape(shop['label'])})"
-    lines.append(f"🔗 <b>Vitrine{label} :</b> {_link(with_utm(shop['url'], item.get('id')), shop['url'])}")
+    lines.append(f"🔗 <b>Vitrine{label} :</b> {storefront_links(shop['url'], item.get('id'))}")
     return "\n".join(lines)
 
 
-def with_utm(url: str, product_id: Any = None) -> str:
-    """Paramètres UTM (config.STOREFRONT_UTM, utm_campaign radar-<id>) ajoutés à un lien
-    Beacons seulement: un lien affilié Amazon ou AliExpress reste tel quel."""
-    parts = urllib.parse.urlsplit(url)
-    host = parts.netloc.lower()
-    if not (host == "beacons.ai" or host.endswith(".beacons.ai")):
+def is_beacons(url: str) -> bool:
+    host = urllib.parse.urlsplit(url).netloc.lower()
+    return host == "beacons.ai" or host.endswith(".beacons.ai")
+
+
+def storefront_links(url: str, product_id: Any = None) -> str:
+    """Vitrine Beacons: un lien par plateforme (config.STOREFRONT_UTM_SOURCES, « TikTok · YouTube »),
+    chacun avec son utm_source. Un autre lien (Amazon, AliExpress) reste un seul lien sans UTM."""
+    if not is_beacons(url):
+        return _link(url, url)
+    return " · ".join(_link(with_utm(url, product_id, source), label)
+                      for label, source in config.STOREFRONT_UTM_SOURCES)
+
+
+def with_utm(url: str, product_id: Any = None, source: str = "tiktok") -> str:
+    """Paramètres UTM (utm_source, config.STOREFRONT_UTM, utm_campaign radar-<id>) ajoutés à un
+    lien Beacons seulement: un lien affilié Amazon ou AliExpress reste tel quel."""
+    if not is_beacons(url):
         return url
+    parts = urllib.parse.urlsplit(url)
     campaign = f"radar-{product_id}" if str(product_id or "").isdigit() else "radar"
     query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
     keys = {k for k, _ in query}
-    query += [(k, v) for k, v in {**config.STOREFRONT_UTM, "utm_campaign": campaign}.items() if k not in keys]
+    utm = {"utm_source": source, **config.STOREFRONT_UTM, "utm_campaign": campaign}
+    query += [(k, v) for k, v in utm.items() if k not in keys]
     return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
 
 

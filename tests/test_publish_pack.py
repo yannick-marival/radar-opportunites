@@ -55,7 +55,9 @@ def test_pack_section_is_ready_to_copy_and_escaped():
     assert f"🎙️ <b>Voix off :</b> <code>{PACK['voice_over'].replace(chr(39), '&#x27;')}</code>" in text
     assert "📝 <b>Légende :</b> <code>Légende &lt;i&gt; #pub</code>" in text
     assert text.endswith('🔗 <b>Vitrine :</b> <a href="https://beacons.ai/test-vitrine?utm_source=tiktok'
-                         '&amp;utm_medium=video&amp;utm_campaign=radar">https://beacons.ai/test-vitrine</a>')
+                         '&amp;utm_medium=video&amp;utm_campaign=radar">TikTok</a> · '
+                         '<a href="https://beacons.ai/test-vitrine?utm_source=youtube'
+                         '&amp;utm_medium=video&amp;utm_campaign=radar">YouTube</a>')
 
 
 def test_old_cards_build_the_pack_from_the_script():
@@ -73,6 +75,22 @@ def test_matched_label_is_shown_but_not_the_generic_one():
     label = lambda a: ecommerce_telegram.pack_section({}, a).split("\n")[-1]
     assert label({"url": "https://x.io/c", "label": "Cuisine", "demo": False}).startswith("🔗 <b>Vitrine (Cuisine) :</b>")
     assert label({"url": "https://x.io/c", "label": "Vitrine", "demo": False}).startswith("🔗 <b>Vitrine :</b>")
+
+
+def test_beacons_storefront_gets_one_tracked_link_per_platform():
+    assert config.STOREFRONT_UTM_SOURCES == (("TikTok", "tiktok"), ("YouTube", "youtube"))
+    links = ecommerce_telegram.storefront_links("https://beacons.ai/moi#auto", 7)
+    assert links == ('<a href="https://beacons.ai/moi?utm_source=tiktok&amp;utm_medium=video'
+                     '&amp;utm_campaign=radar-7#auto">TikTok</a> · '
+                     '<a href="https://beacons.ai/moi?utm_source=youtube&amp;utm_medium=video'
+                     '&amp;utm_campaign=radar-7#auto">YouTube</a>')
+
+
+def test_non_beacons_storefront_stays_a_single_untracked_link():
+    links = ecommerce_telegram.storefront_links("https://www.amazon.fr/dp/B0?tag=moi-21", 7)
+    assert links == ('<a href="https://www.amazon.fr/dp/B0?tag=moi-21">'
+                     'https://www.amazon.fr/dp/B0?tag=moi-21</a>')
+    assert "utm_" not in links and "YouTube" not in links
 
 
 def test_publish_line_links_the_free_tools():

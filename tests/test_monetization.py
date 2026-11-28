@@ -248,5 +248,6 @@ def test_notify_trends_uses_the_matching_affiliate_rule(monkeypatch):
     sent = []
     monkeypatch.setattr(ecommerce_telegram, "send_message", lambda text, reply_markup=None: sent.append(text) or True)
     assert trends.notify_trends() == 1
-    assert "https://beacons.ai/moi#factures" in sent[0]
+    assert "utm_source=tiktok&amp;utm_medium=video&amp;utm_campaign=radar-1#factures\">TikTok</a>" in sent[0]
+    assert "utm_source=youtube&amp;utm_medium=video&amp;utm_campaign=radar-1#factures\">YouTube</a>" in sent[0]
     assert "beacons.ai/test-vitrine" not in sent[0]
