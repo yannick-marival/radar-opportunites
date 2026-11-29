@@ -52,7 +52,7 @@ def test_one_capped_run_per_family_and_normalised_tweets(apify, capsys):
     runs = [c for c in fake.calls if "actor" in c]
     assert [r["actor"] for r in runs] == [config.APIFY_ACTORS["x_twitter"]] * 2
     assert runs[0]["run_input"] == {"searchTerms": ['"tiktok made me buy it" lang:en -filter:replies '
-                                                    "-filter:nativeretweets min_faves:50 since:2026-11-25"],
+                                                    "-filter:nativeretweets min_faves:20 since:2026-11-25"],
                                     "maxItems": 20, "queryType": "Latest"}
     assert runs[1]["run_input"]["searchTerms"][0].startswith('"someone should build" lang:en')
     assert [r["max_items"] for r in runs] == [20, 40]
@@ -77,7 +77,7 @@ def test_x_engagement_threshold_in_prefilter(apify):
     database.init_database()
     apify()
     kept = trends.prefilter(trends.collect_x_apify(now=NOW), now=NOW)
-    assert [p["id"] for p in kept] == ["x:1860000000000000001", "x:1860000000000000002"]  # 50 likes ou 10 réponses
+    assert [p["id"] for p in kept] == ["x:1860000000000000001", "x:1860000000000000002"]  # 20 likes ou 10 réponses
 
 
 def test_off_by_default(apify, monkeypatch):
@@ -111,10 +111,13 @@ def test_tool_ideas_use_a_lower_like_threshold(apify):
     fake = apify()
     trends.collect_x_apify(now=NOW)
     runs = [c for c in fake.calls if "actor" in c]
-    assert "min_faves:50 " in runs[0]["run_input"]["searchTerms"][0]           # produits viraux
+    assert config.TRENDS_X_MIN_LIKES == 20
+    assert "min_faves:20 " in runs[0]["run_input"]["searchTerms"][0]           # produits viraux
     assert all("min_faves:10 " in t for t in runs[1]["run_input"]["searchTerms"])  # idées d'outils
     tweet = {"id": "x:9", "source": "X", "points": 12, "comments": 0}
     assert trends.engaging({**tweet, "kind": "saas"}) and not trends.engaging({**tweet, "kind": "produit"})
+    assert trends.engaging({**tweet, "points": 20, "kind": "produit"})
+    assert not trends.engaging({**tweet, "points": 19, "kind": "produit"})
 
 
 def test_x_items_of_an_aborted_run_are_kept(apify):
