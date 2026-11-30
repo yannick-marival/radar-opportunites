@@ -612,7 +612,12 @@ def collect_google_trends() -> List[Dict[str, Any]]:
 
 def collect_all() -> List[Dict[str, Any]]:
     """Toutes les sources: chacune gère ses erreurs, aucune n'arrête les autres."""
-    return (collect_reddit() + collect_hn() + collect_product_hunt() + collect_google_news()
+    paused = [name for name, on in (("Hacker News", config.TRENDS_HACKER_NEWS),
+                                    ("Product Hunt", config.TRENDS_PRODUCT_HUNT)) if not on]
+    if paused:
+        print(f"  ⏸️ Sources en pause: {', '.join(paused)} (TRENDS_HACKER_NEWS / TRENDS_PRODUCT_HUNT=true pour réactiver)")
+    return (collect_reddit() + (collect_hn() if config.TRENDS_HACKER_NEWS else [])
+            + (collect_product_hunt() if config.TRENDS_PRODUCT_HUNT else []) + collect_google_news()
             + collect_google_trends() + (collect_x_apify() if config.TRENDS_X_VIA_APIFY else []))
 
 

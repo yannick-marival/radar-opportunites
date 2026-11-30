@@ -121,6 +121,8 @@ jobs:
           LAUNCH_MIN_SCORE: ${{ vars.LAUNCH_MIN_SCORE }}
           TRENDS_REDDIT_VIA_APIFY: ${{ vars.TRENDS_REDDIT_VIA_APIFY }}
           TRENDS_X_VIA_APIFY: ${{ vars.TRENDS_X_VIA_APIFY }}
+          TRENDS_HACKER_NEWS: ${{ vars.TRENDS_HACKER_NEWS }}
+          TRENDS_PRODUCT_HUNT: ${{ vars.TRENDS_PRODUCT_HUNT }}
         run: python radar.py $RADAR_ARGS
 
       # Sauvegarde même si le passage a échoué: les coûts Apify déjà engagés doivent

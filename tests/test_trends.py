@@ -409,12 +409,50 @@ def test_feed_with_dtd_or_too_big_is_refused(monkeypatch):
 
 
 def test_collect_all_survives_every_rss_failure(web, monkeypatch):
+    monkeypatch.setattr(config, "TRENDS_HACKER_NEWS", True)
+    monkeypatch.setattr(config, "TRENDS_PRODUCT_HUNT", True)
     monkeypatch.setattr(config, "TRENDS_HN_LISTS", [("showstories", "Show HN")])
     monkeypatch.setattr(config, "TRENDS_PRODUCT_SUBS", [])
     monkeypatch.setattr(config, "TRENDS_SAAS_SUBS", [])
     web(hn_lists={"showstories": [5]}, hn_items={5: _hn(5)},
         status={"producthunt.com/feed": 500, "news.google.com": OSError("coupé")})
     assert [p["id"] for p in trends.collect_all()] == ["hn:5"]
+
+
+def test_hacker_news_and_product_hunt_are_paused_by_default(monkeypatch):
+    for value, on in ((None, False), ("", False), ("false", False), ("0", False),
+                      ("true", True), (" TRUE ", True), ("1", True), ("oui", True)):
+        if value is None:
+            monkeypatch.delenv("TRENDS_X_TEST_SWITCH", raising=False)
+        else:
+            monkeypatch.setenv("TRENDS_X_TEST_SWITCH", value)
+        assert config._switch("TRENDS_X_TEST_SWITCH") is on, value
+    if "TRENDS_HACKER_NEWS" not in os.environ and "TRENDS_PRODUCT_HUNT" not in os.environ:
+        assert config.TRENDS_HACKER_NEWS is False and config.TRENDS_PRODUCT_HUNT is False
+
+
+@pytest.mark.parametrize("hn, ph", [(False, False), (True, False), (False, True)])
+def test_paused_sources_are_never_called(web, monkeypatch, capsys, hn, ph):
+    monkeypatch.setattr(config, "TRENDS_HACKER_NEWS", hn)
+    monkeypatch.setattr(config, "TRENDS_PRODUCT_HUNT", ph)
+    monkeypatch.setattr(config, "TRENDS_HN_LISTS", [("showstories", "Show HN")])
+    monkeypatch.setattr(config, "TRENDS_PRODUCT_SUBS", [])
+    monkeypatch.setattr(config, "TRENDS_SAAS_SUBS", [])
+    fake = web(hn_lists={"showstories": [5]}, hn_items={5: _hn(5)}, product_hunt=_ph_feed(_ph_entry(11)))
+    ids = [p["id"] for p in trends.collect_all()]
+    urls = " ".join(c["url"] for c in fake.calls)
+    assert ("hn:5" in ids) is hn and ("hacker-news.firebaseio.com" in urls) is hn
+    assert any(i.startswith("ph:") for i in ids) is ph and ("producthunt.com" in urls) is ph
+    paused = ", ".join(name for name, on in (("Hacker News", hn), ("Product Hunt", ph)) if not on)
+    assert f"⏸️ Sources en pause: {paused} (TRENDS_HACKER_NEWS" in capsys.readouterr().out
+
+
+def test_no_pause_line_when_both_sources_are_on(web, monkeypatch, capsys):
+    monkeypatch.setattr(config, "TRENDS_HACKER_NEWS", True)
+    monkeypatch.setattr(config, "TRENDS_PRODUCT_HUNT", True)
+    web()
+    trends.collect_all()
+    assert "Sources en pause" not in capsys.readouterr().out
 
 
 # --- Pré-filtre -----------------------------------------------------------------------------
@@ -615,6 +653,9 @@ class FakeTelegram:
 
 
 def _real_pass_setup(monkeypatch, web, analysis=ANALYSIS):
+    # Passage complet avec toutes les sources gratuites, Hacker News et Product Hunt réactivés
+    monkeypatch.setattr(config, "TRENDS_HACKER_NEWS", True)
+    monkeypatch.setattr(config, "TRENDS_PRODUCT_HUNT", True)
     monkeypatch.setattr(config, "TRENDS_PRODUCT_SUBS", ["BuyItForLife"])
     monkeypatch.setattr(config, "TRENDS_SAAS_SUBS", [])
     monkeypatch.setattr(config, "TRENDS_HN_LISTS", [("showstories", "Show HN")])

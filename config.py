@@ -223,6 +223,11 @@ WEEKLY_REPORT_MIN_SCORE = int(os.getenv("WEEKLY_REPORT_MIN_SCORE") or "7")
 
 # Pipeline gratuit --trends (trends.py): Reddit JSON public, API officielle Hacker News,
 # indice Google Suggest. Aucun Apify, aucune clé.
+def _switch(name: str) -> bool:
+    """Interrupteur désactivé par défaut: « 1 », « true », « yes » ou « oui » l'activent."""
+    return (os.getenv(name) or "false").strip().lower() in ("1", "true", "yes", "oui")
+
+
 def _csv(value: str):
     return [v.strip() for v in value.split(",") if v.strip()]
 
@@ -255,6 +260,11 @@ TRENDS_X_MIN_LIKES = 20                  # X: likes >= 20 (0 tweet à 50 le 2026
 TRENDS_X_SAAS_MIN_LIKES = 10             # (idées d'outils: >= 10, ces tweets ont peu de likes)
 TRENDS_X_MIN_REPLIES = 10                # ... ou >= 10 réponses
 TRENDS_REDDIT_LIMIT = 25                 # posts par liste
+# Hacker News et Product Hunt: en pause par défaut depuis le 2026-11-30 (bruit: aucune
+# opportunité >= 7/10, et chaque post retenu prend un appel LLM et une place du plafond
+# d'analyses). « true » (variable GitHub) pour les réactiver.
+TRENDS_HACKER_NEWS = _switch("TRENDS_HACKER_NEWS")
+TRENDS_PRODUCT_HUNT = _switch("TRENDS_PRODUCT_HUNT")
 TRENDS_HN_LISTS = [("showstories", "Show HN"), ("askstories", "Ask HN")]
 TRENDS_HN_MAX_ITEMS = 30                 # items lus par liste (un appel chacun)
 TRENDS_MAX_AGE_HOURS = 72

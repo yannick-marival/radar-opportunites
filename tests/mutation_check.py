@@ -1737,6 +1737,12 @@ MUTATIONS = [
     ("score: tendances gardent la note du LLM", "trends.py",
      "        scoring.apply(analysis, {**post, \"arbitrage\": arbitrage[\"label\"]}, post[\"id\"])\n", "",
      "tests/test_trends.py"),
+    ("trends: Hacker News appelé en pause", "trends.py", "    return (collect_reddit() + (collect_hn() if config.TRENDS_HACKER_NEWS else [])",
+     "    return (collect_reddit() + collect_hn()", "tests/test_trends.py"),
+    ("trends: Product Hunt appelé en pause", "trends.py", "            + (collect_product_hunt() if config.TRENDS_PRODUCT_HUNT else []) + collect_google_news()",
+     "            + collect_product_hunt() + collect_google_news()", "tests/test_trends.py"),
+    ("trends: pause HN/PH désactivée par défaut", "config.py", '    return (os.getenv(name) or "false").strip().lower() in ("1", "true", "yes", "oui")',
+     '    return (os.getenv(name) or "true").strip().lower() in ("1", "true", "yes", "oui")', "tests/test_trends.py"),
     ("garde-fou: note décimale tronquée", "guardrails.py", "    if float(analysis.get(\"score\") or 0) > limit:",
      "    if int(analysis.get(\"score\") or 0) > limit:", "tests/test_scoring.py"),
 ]
