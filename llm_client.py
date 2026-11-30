@@ -60,7 +60,7 @@ MAX_RATE_LIMIT_WAITS = 4
 
 # Champs facultatifs du pack de publication: null renvoyé par le modèle -> "".
 OPTIONAL_TEXT_FIELDS = ("category", "exact_name", "availability_eu", "availability_detail",
-                        "screen_text", "voice_over", "post_caption")
+                        "screen_text", "voice_over", "post_caption", "competition_fr_ch_be", "lifespan")
 
 
 def schema_error_fields(e: ValidationError) -> str:
@@ -415,6 +415,11 @@ MONETIZATION_FIELDS = """- unit_economics: 1 phrase en français, prix de vente 
   achetable ET promouvable en affiliation depuis la Suisse (Amazon FR/DE, Galaxus, AliExpress, ou
   logiciel disponible partout). « US uniquement »: précommande, édition limitée ou vente réservée aux
   États-Unis, non affiliable en Europe.
+- competition_fr_ch_be: exactement « Très saturé », « Saturé », « Modéré », « Faible » ou « Quasi inexistant »:
+  concurrence publicitaire et organique (boutiques, créateurs, annonces) en France, Suisse romande et
+  Belgique. En cas de doute, « Saturé ».
+- lifespan: exactement « Flash » (moins de 7 jours), « 1-3 semaines », « 3-6 semaines » ou « Evergreen »
+  (plus de 6 semaines): durée probable pendant laquelle le produit se vendra.
 - availability_detail: 1 phrase courte: où l'acheter en Europe ou en Suisse et à quel prix estimé
   (ex: « Amazon FR/DE, environ 35 CHF (estimation) »), ou pourquoi ce n'est pas possible.
 - screen_text: texte affiché à l'écran pendant les 3 premières secondes, 6 mots maximum, en français,
@@ -575,6 +580,9 @@ class ProductQualification(BaseModel):
     screen_text: str = ""
     voice_over: str = ""
     post_caption: str = ""
+    # Avis qualitatifs pour la note calculée en code (scoring.py), facultatifs
+    competition_fr_ch_be: str = ""
+    lifespan: str = ""
     # Arbitrage Affiliation / Boutique (facultatif: 0 et false si absent ou null)
     net_margin_chf: float = 0.0
     ch_fr_market_untapped: bool = False
@@ -702,6 +710,9 @@ class TrendQualification(BaseModel):
     screen_text: str = ""
     voice_over: str = ""
     post_caption: str = ""
+    # Avis qualitatifs pour la note calculée en code (scoring.py), facultatifs
+    competition_fr_ch_be: str = ""
+    lifespan: str = ""
 
     @model_validator(mode="before")
     @classmethod

@@ -69,6 +69,7 @@ import config
 import database
 import ecommerce_telegram
 import guardrails
+import scoring
 import launchpad
 import price_probe
 import scrapers
@@ -824,7 +825,9 @@ def demo_posts(now: Optional[datetime] = None) -> List[Dict[str, Any]]:
 def demo_analysis(post: Dict[str, Any]) -> Dict[str, Any]:
     return {"score": 8, "opportunity_type": "Affiliation Rapide", "name": "Poêle en fonte durable",
             "keyword": "cast iron skillet", "keyword_fr": "poêle en fonte", "demand_signal": "Beaucoup demandent où en acheter une.",
-            "risks": "aucun", "unit_economics": "Commission 3-5 % sur 40 $, soit 1,2-2 $ par vente (démo)",
+            "risks": "aucun", "unit_economics": "Commission 8-10 % sur 120 $, soit 10-12 $ par vente (démo)",
+            "availability_eu": "Achetable EU/CH", "availability_detail": "Amazon FR/DE, environ 110 CHF (démo)",
+            "competition_fr_ch_be": "Faible", "lifespan": "Evergreen",
             "arbitrage_ch_fr": "Produit connu en Suisse, peu de contenu francophone (hypothèse)",
             "monetization_action_plan": "Ajouter la poêle à la vitrine Beacons et publier la vidéo du script",
             "script_hook": "Cette poêle a 20 ans et elle est comme neuve",
@@ -900,12 +903,14 @@ def _trends_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, int]
         if analysis is None:
             continue  # échec (fail closed): pas marqué vu, réessayé au prochain passage
         stats["analysed"] += 1
+        arbitrage = probe.check(analysis["keyword"], analysis["keyword_fr"])
+        # Note publiée calculée en code pour une fiche produit (scoring.py), puis garde-fous
+        scoring.apply(analysis, {**post, "arbitrage": arbitrage["label"]}, post["id"])
         guardrails.check_brand(analysis, TREND_BRAND_FIELDS)
         guardrails.check_low_gain(analysis)
         guardrails.check_availability(analysis)
         if post["source"] == GOOGLE_TRENDS:
             guardrails.check_person_topic(analysis, post["title"], post["text"])
-        arbitrage = probe.check(analysis["keyword"], analysis["keyword_fr"])
         trend = {**analysis, "external_id": post["id"], "source": post["source"], "community": post["community"],
                  "kind": post["kind"], "url": post["url"], "title": post["title"][:300], "points": post["points"],
                  "comments": post["comments"], "arbitrage": arbitrage["label"],

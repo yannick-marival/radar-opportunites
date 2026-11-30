@@ -101,7 +101,7 @@ def _cap(analysis: Dict[str, Any], limit: int, reason: str) -> bool:
     if _no_risk(risks):
         risks = ""
     analysis["risks"] = f"{reason}. {risks}".strip() if risks else f"{reason}."
-    if int(analysis.get("score") or 0) > limit:
+    if float(analysis.get("score") or 0) > limit:
         print(f"  🛡️ Garde-fou: {reason}, note {analysis['score']}/10 plafonnée à {limit}/10")
         analysis["score"] = limit
         return True
@@ -173,11 +173,11 @@ _GAIN_AMOUNT_RE = re.compile(r"(\d+(?:[.,]\d+)?)(?!\s*[.,]?\d)(?!\s*%)")
 GAIN_TYPES = (TYPE_AFFILIATION, "E-commerce Physique")
 
 
-def estimated_gain(unit_economics: str) -> Optional[float]:
+def estimated_gain(unit_economics: str, prudent: bool = False) -> Optional[float]:
     """Gain par vente: plus grand montant du dernier passage, après « soit » ou « marge », qui
     contient un montant (« soit 0,6-1 CHF de marge nette par vente » -> 1.0, « marge nette
     prudente 30-35 CHF » -> 35.0). None si le texte commence par « Inconnu » ou ne donne pas
-    de gain lisible."""
+    de gain lisible. prudent=True: borne basse de la fourchette (0,6-1 CHF -> 0.6)."""
     text = str(unit_economics or "").strip()
     keys = list(_GAIN_KEY_RE.finditer(text))
     if not keys or text.lower().startswith("inconnu"):
@@ -186,7 +186,7 @@ def estimated_gain(unit_economics: str) -> Optional[float]:
     for key, end in reversed(list(zip(keys, ends))):
         amounts = [float(a.replace(",", ".")) for a in _GAIN_AMOUNT_RE.findall(text[key.end():end])]
         if amounts:
-            return max(amounts)
+            return min(amounts) if prudent else max(amounts)
     return None
 
 

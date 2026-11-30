@@ -42,6 +42,7 @@ import config
 import database
 import ecommerce_telegram
 import guardrails
+import scoring
 import launchpad
 import price_probe
 import scrapers
@@ -488,6 +489,8 @@ def _ecommerce_pass(client, stats: Dict[str, int], dry_run: bool) -> Dict[str, i
         if analysis is None:
             continue  # échec (fail closed): pas marqué vu, réessayé au prochain passage
         stats["analysed"] += 1
+        # Note publiée calculée en code (scoring.py), puis plafonds des garde-fous.
+        scoring.apply(analysis, post, post["id"])
         # Marge d'abord: chaque garde-fou ajoute sa raison en tête des risques, la marque
         # protégée ou « US uniquement » restent donc affichées en premier.
         guardrails.check_margin(analysis)

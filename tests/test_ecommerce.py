@@ -34,16 +34,18 @@ ANALYSIS = {
     "search_keywords": ["magnetic cable organizer", "desk cable clips & holder", "cable management"],
     "video_hook": "Your desk will never look messy again", "risks": "aucun",
     "opportunity_type": "Affiliation Rapide",
-    "unit_economics": "Commission 8-10 % sur 25 $, soit 2-2,5 $ par vente",
+    # Gain >= 4 CHF et panier >= 100: la note calculée (scoring.py) dépasse le seuil d'envoi de 7
+    "unit_economics": "Commission 8-10 % sur 120 $, soit 10-12 $ par vente",
     "arbitrage_ch_fr": "Livrable en Suisse et en France, peu de vidéos francophones (hypothèse)",
     "monetization_action_plan": "Ajouter le produit à la vitrine Beacons et publier la vidéo du script",
+    "competition_fr_ch_be": "Faible", "lifespan": "Evergreen",  # avis LLM pour la note calculée
 }
 SCRIPT = {"hook": "Ton bureau ne sera plus jamais en désordre",
           "demonstration": "Avant/après: les câbles se clipsent en 5 secondes",
           "cta": "Le lien affilié est dans ma bio #pub"}
 # Pack de publication (lot 6)
 PACK = {"exact_name": "Organiseur de câbles magnétique", "availability_eu": "Achetable EU/CH",
-        "availability_detail": "Amazon FR/DE, environ 15 CHF (estimation)",
+        "availability_detail": "Amazon FR/DE, environ 110 CHF (estimation)",
         "screen_text": "Fini les câbles qui traînent", "post_caption": "Mon bureau rangé en 5 secondes #bureau #astuce #pub",
         "voice_over": "Regarde ce bureau. Les câbles se clipsent sur l'aimant en cinq secondes et ne tombent "
                       "plus jamais. Simple, propre, pas cher. Le lien affilié est dans ma bio."}
@@ -414,7 +416,7 @@ def test_product_message_has_escaped_fields_and_links():
     assert 'href="https://www.aliexpress.com/wholesale?SearchText=desk+cable+clips+%26+holder"' in message
     assert 'href="https://www.tiktok.com/@x/video/1"' in message
     assert "💰 <b>Gain estimé :</b> " + ANALYSIS["unit_economics"].replace("'", "&#x27;") in message
-    assert "🛒 <b>Disponibilité EU/CH :</b> Amazon FR/DE, environ 15 CHF (estimation)" in message
+    assert "🛒 <b>Disponibilité EU/CH :</b> " + PACK["availability_detail"] in message
 
 
 @pytest.mark.parametrize("exact, shown", [("Owala FreeSip 24 oz", "Owala FreeSip 24 oz"),
@@ -1226,6 +1228,19 @@ def test_ecommerce_run_records_the_real_apify_cost(monkeypatch, apify, telegram,
     out = capsys.readouterr().out
     assert "💵 TikTok (Apify): coût du run 0.0810 $" in out
     assert "💰 Budget: 0.0810 $ dépensés sur 7 jours, plafond 2.00 $" in out
+
+
+def test_ecommerce_pass_publishes_the_computed_score_not_the_llm_one(monkeypatch, apify, telegram, capsys):
+    # 9/10 du LLM, mais 0,6-1 CHF par vente: note calculée (scoring.py) plafonnée à 5, aucune fiche
+    _one_video_run(apify, usageTotalUsd=0.05)
+    low_gain = {**ANALYSIS, "score": 9, "unit_economics": "Commission 3-5 % sur 20 CHF, soit 0,6-1 CHF par vente"}
+    monkeypatch.setattr(LLMClient, "qualify_product", lambda self, text, rejected=None: dict(low_gain))
+    telegram()
+    stats = ecommerce.run_ecommerce()
+    with database.get_db() as conn:
+        assert conn.execute("SELECT score FROM ecommerce_products").fetchone()[0] <= 5
+    assert stats["stored"] == 1 and stats["notified"] == 0
+    assert '"llm_score": 9' in capsys.readouterr().out
 
 
 def test_ecommerce_missing_apify_cost_counts_the_cap(monkeypatch, apify, telegram):

@@ -195,7 +195,8 @@ def test_ecommerce_pass_caps_a_us_only_product(monkeypatch, apify, telegram):
     ecommerce.run_ecommerce()
     with database.get_db() as conn:
         row = dict(conn.execute("SELECT * FROM ecommerce_products").fetchone())
-    assert row["score"] == 6 and row["risks"].startswith("Disponible aux États-Unis uniquement")
+    # « US uniquement »: produit éliminé par la note calculée (scoring.py), note 1
+    assert row["score"] == 1 and row["risks"].startswith("Disponible aux États-Unis uniquement")
     assert row["availability_eu"] == "US uniquement" and row["availability_detail"] == "Précommande US seulement"
     assert row["voice_over"] == PACK["voice_over"] and row["exact_name"] == PACK["exact_name"]
 

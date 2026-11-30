@@ -172,6 +172,7 @@ def test_trends_pass_keeps_a_generic_event_product(monkeypatch, web):
         **TREND, "name": "Multiprise connectée", "keyword": "smart power strip"})
     trends.run_trends()
     with database.get_db() as conn:
+        # Note calculée (scoring.py): gain 10 (borne basse), panier 120, pic Google Trends -> 8,0
         assert conn.execute("SELECT score FROM trends").fetchone()[0] == 8
     assert len(telegram.texts) == 1
 

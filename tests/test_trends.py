@@ -24,13 +24,15 @@ from llm_client import LLMClient, parse_trend
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=timezone.utc)
 ANALYSIS = {"score": 8, "opportunity_type": "Affiliation Rapide", "name": "Poêle en fonte",
             "keyword": "cast iron skillet", "keyword_fr": "poêle en fonte", "demand_signal": "Beaucoup demandent où l'acheter.", "risks": "aucun",
-            "unit_economics": "Commission 3-5 % sur 40 $, soit 1,2-2 $ par vente",
+            # Gain >= 4 CHF et panier >= 100: la note calculée (scoring.py) dépasse le seuil d'envoi de 7
+            "unit_economics": "Commission 8-10 % sur 120 $, soit 10-12 $ par vente",
             "arbitrage_ch_fr": "Produit connu en Suisse, peu de contenu francophone (hypothèse)",
-            "monetization_action_plan": "Ajouter la poêle à la vitrine Beacons et publier la vidéo du script"}
+            "monetization_action_plan": "Ajouter la poêle à la vitrine Beacons et publier la vidéo du script",
+            "competition_fr_ch_be": "Faible", "lifespan": "Evergreen"}  # avis LLM pour la note calculée
 SCRIPT = {"hook": "Cette poêle a 20 ans et elle est comme neuve", "demonstration": "Un œuf glisse sans huile",
           "cta": "Le lien affilié est dans ma bio #pub"}
 PACK = {"exact_name": "Lodge cast iron skillet 26 cm", "availability_eu": "Achetable EU/CH",
-        "availability_detail": "Amazon FR/DE, environ 40 CHF (estimation)", "screen_text": "Cette poêle a 20 ans",
+        "availability_detail": "Amazon FR/DE, environ 110 CHF (estimation)", "screen_text": "Cette poêle a 20 ans",
         "voice_over": "Cette poêle a vingt ans et elle est comme neuve. L'œuf glisse sans huile, puis elle passe "
                       "au four. Elle durera plus longtemps que toi. Le lien affilié est dans ma bio.",
         "post_caption": "La poêle qui ne meurt jamais #cuisine #astuce #pub"}
@@ -691,8 +693,12 @@ def test_failed_analysis_is_not_marked_seen(monkeypatch, web):
 
 
 def test_low_score_is_stored_but_not_sent(monkeypatch, web):
-    _, _, telegram = _real_pass_setup(monkeypatch, web, analysis={**ANALYSIS, "score": 6})
+    # La note publiée est calculée (scoring.py): un 9/10 du LLM ne suffit pas avec 1,2-2 $ par vente
+    low_gain = {**ANALYSIS, "score": 9, "unit_economics": "Commission 3-5 % sur 40 $, soit 1,2-2 $ par vente"}
+    _, _, telegram = _real_pass_setup(monkeypatch, web, analysis=low_gain)
     assert trends.run_trends()["stored"] == 1
+    with database.get_db() as conn:
+        assert conn.execute("SELECT score FROM trends").fetchone()[0] <= 5
     assert telegram.texts == []
 
 
