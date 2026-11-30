@@ -631,6 +631,51 @@ def engaging(post: Dict[str, Any]) -> bool:
     return post["points"] >= config.TRENDS_HN_MIN_SCORE
 
 
+# Sujets Google Trends sans produit physique, écartés AVANT le LLM (gratuit). Constaté le
+# 2026-11-30: 20 sujets CH/US sur 20 = météo, décès, politique, finance, sport, personnes.
+# Mots entiers (FR, DE, EN, ES, IT), comparés sans accents ni casse.
+GTRENDS_NOISE = {
+    "météo": r"weather|wetter|meteo|clima|forecast|pronostico|temperature|unwetter|tempete|storm|sturm|neige|snow"
+             r"|regen|rain|hurricane|ouragan|tornado|earthquake|erdbeben|seisme",
+    "décès ou accident": r"deces|mort|morte|stirbt|gestorben|tot|tod|died|dies|death|dead|killed|obituary|avis de deces"
+                         r"|unfall|accident|crash|incendie|brand|fire|shooting|fusillade|vermisst|disparu|missing",
+    "politique ou justice": r"trump|biden|election|elections|wahl|wahlen|vote|abstimmung|votation|parlement|parlament"
+                            r"|senat|senate|congress|conseiller national|nationalrat|bundesrat|minister|ministre"
+                            r"|krieg|war|guerre|ukraine|gaza|israel|russia|russie|russland|impeach\w*|summit|sommet"
+                            r"|irs|tax|impots|steuer|pension\w*|retraite|rente|pensione|pensionamento|court|tribunal"
+                            r"|gericht|judge|juge|coupable|schuldig|verurteilt|police|polizei|prince|prinz|king|roi|konig",
+    "finance": r"crypto|bitcoin|ethereum|stock|stocks|shares|aktie|aktien|bourse|borse|nifty|nasdaq|dow jones|s p 500"
+               r"|smi|dax|cac 40|inflation|zins|zinsen|taux|fed|bce|snb|markets|marches",
+    "sport": r"football|fussball|soccer|nfl|nba|nhl|mlb|playoff\w*|bowl|match|spiel|game day|vs|contre|gegen|league"
+             r"|liga|ligue|champions|cup|coupe|grand prix|ski weltcup|super g|abfahrt|slalom|tennis|atp|wta|ufc",
+}
+_GTRENDS_NOISE_RE = {label: re.compile(rf"\b(?:{pattern})\b") for label, pattern in GTRENDS_NOISE.items()}
+# Signal commercial (titre ou titres d'actualité): le sujet passe malgré un mot de bruit
+# (« stanley cup tumbler deal », « fire tv stick price »). Pas de « free », « gratis » ni
+# « test »: trop fréquents hors commerce (« free agent », « drug test »).
+_COMMERCE_RE = re.compile(r"\b(?:deal|deals|sale|sales|soldes|promo\w*|rabatt|aktion|prix|preis|price|prices|kaufen"
+                          r"|acheter|buy|achat|discount|black friday|cyber monday|offre|angebot|review|reviews"
+                          r"|unboxing|bestseller|sold out|rupture|ausverkauft)\b")
+
+
+def gtrends_noise(post: Dict[str, Any]) -> Optional[str]:
+    """Raison d'écarter un sujet Google Trends avant le LLM, ou None (sujet gardé).
+    Signal commercial (titre ou actualités) ou sortie produit (titre seulement: « press
+    release » ou « prisoner release » dans l'actualité ne disent rien): toujours gardé.
+    Sinon écarté si le titre, puis les titres d'actualité, tombent dans une catégorie de
+    bruit. Dans le doute (aucun mot connu): gardé, le LLM tranche. Les noms de personnes ne
+    sont pas écartés ici (« air fryer » en a la forme): guardrails.check_person_topic après."""
+    title = guardrails._normalize(post["title"])
+    news = guardrails._normalize(post.get("text") or "")
+    if _COMMERCE_RE.search(title + news) or guardrails.release_signal(post["title"]):
+        return None
+    for text in (title, news):
+        for label, pattern in _GTRENDS_NOISE_RE.items():
+            if pattern.search(text):
+                return label
+    return None
+
+
 def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None,
               info: Optional[Dict[str, int]] = None) -> List[Dict[str, Any]]:
     """Récents (< TRENDS_MAX_AGE_HOURS), jamais vus, assez engageants; les plus
@@ -639,6 +684,7 @@ def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None,
     now = now or datetime.now(timezone.utc)
     oldest = now - timedelta(hours=config.TRENDS_MAX_AGE_HOURS)
     kept, counts, ids = [], {"vu": 0, "ancien": 0, "faible": 0}, set()
+    noise: Dict[str, int] = {}                  # sujets Google Trends sans produit, par raison
     rss: Dict[Any, List[Dict[str, Any]]] = {}  # un seau par flux: (source, pays ou rubrique)
     for post in posts:
         if post["id"] in ids or database.is_seen(SEEN_PREFIX + post["id"]) or database.trend_exists(post["id"]):
@@ -648,6 +694,11 @@ def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None,
         if post["created"] < oldest:
             counts["ancien"] += 1
             continue
+        if post["source"] == GOOGLE_TRENDS:
+            reason = gtrends_noise(post)
+            if reason:
+                noise[reason] = noise.get(reason, 0) + 1
+                continue
         if post["source"] in RSS_SOURCES:
             rss.setdefault((post["source"], post["community"]), []).append(post)  # sans votes: pas de seuil
             continue
@@ -671,6 +722,9 @@ def prefilter(posts: List[Dict[str, Any]], now: Optional[datetime] = None,
           f"< {config.TRENDS_REDDIT_MIN_COMMENTS} commentaires; HN: score < {config.TRENDS_HN_MIN_SCORE}); "
           f"{len(selected)} analysé(s) au plus (TRENDS_MAX_ANALYSES, plus "
           f"{config.TRENDS_RSS_MAX_PER_SOURCE} par flux RSS sur {rss_kept} article(s) RSS récent(s))")
+    if noise:
+        detail = ", ".join(f"{label}: {count}" for label, count in sorted(noise.items(), key=lambda x: -x[1]))
+        print(f"  🚫 Google Trends sans produit, écartés avant le LLM: {sum(noise.values())} ({detail})")
     return selected
 
 

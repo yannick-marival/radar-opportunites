@@ -217,3 +217,74 @@ def test_event_with_a_high_score_gets_a_video_script_kit_in_launches(monkeypatch
 def test_dry_run_never_reads_google_trends(monkeypatch):
     monkeypatch.setattr(trends, "collect_google_trends", lambda: pytest.fail("aucun appel en dry-run"))
     assert trends.run_trends(dry_run=True)["collected"] == 2
+
+
+# --- Sujets sans produit écartés avant le LLM (trends.gtrends_noise) -------------------------
+
+def _topic(title, *headlines):
+    return {"title": title, "text": "Sujet en forte hausse\nActualités liées:\n"
+            + "\n".join(f"- {h} (Média)" for h in headlines)}
+
+
+# Flux réels CH et US du 2026-11-30: 20 sujets sur 20 sans produit physique
+@pytest.mark.parametrize("topic, reason", [
+    (_topic("clima", "Pronóstico del clima en Miami para este lunes 30 de noviembre"), "météo"),
+    (_topic("weather nyc", "Video: Rain, wind gusts ahead for early Monday"), "météo"),
+    (_topic("kamerun", "Schweizer stirbt nach Elefantenangriff in Kamerun"), "décès ou accident"),
+    (_topic("derendingen", "E-Scooter-Unfall bei Derendingen: 23-Jähriger wird erheblich verletzt"), "décès ou accident"),
+    (_topic("la liberté", "Leuenberger Louis, avis de décès"), "décès ou accident"),
+    (_topic("michael buffat", "Le conseiller national UDC Michaël Buffat reconnu coupable de violences conjugales"),
+     "politique ou justice"),
+    (_topic("trump-xi summit", "Trump's personalized diplomacy hits its limits", "Prisoner release talks stall"),
+     "politique ou justice"),
+    (_topic("irs", "Trump is using the IRS as a weapon"), "politique ou justice"),
+    (_topic("pensionamento", "Pensione: 65 anni per tutti?"), "politique ou justice"),
+    (_topic("nifty 50", "Indian shares advance as markets head for best month in six years"), "finance"),
+    (_topic("world liberty financial crypto pool dry", "a $105 million crypto pool"), "finance"),
+    (_topic("bowl projections after week 13", "College Football Playoff top 12 projection"), "sport"),
+    (_topic("lakers vs celtics", "Free agent signs with Lakers"), "sport"),
+])
+def test_topics_without_a_product_are_dropped(topic, reason):
+    assert trends.gtrends_noise(topic) == reason
+
+
+@pytest.mark.parametrize("topic", [
+    _topic("lidl autobahnvignette 2027", "Vignette 2027 für 18.90 statt 40 Franken: Lidl lanciert den Preiskampf"),
+    _topic("dunkin free coffee nov 30", "Dunkin' Donuts Is Giving Away 1 Million Free Coffees"),
+    _topic("schokolade", "Zartbittere Realität: Wieso Lindt & Co. ein Deutschland-Problem haben"),
+    # Mots de bruit, mais signal commercial: gardé
+    _topic("stanley cup tumbler", "Stanley Cup tumbler deal at Target"),
+    _topic("fire tv stick", "Fire TV Stick price drops to $20"),
+    _topic("iphone 17 vs pixel 10", "iPhone 17 vs Pixel 10 review"),
+    _topic("trump tariffs", "Black Friday prices rise on imported toys"),
+    # Sortie produit dans le titre; forme d'un nom de personne: le LLM tranche
+    _topic("gta 6 release", "Rockstar shares trailer"),
+    _topic("air fryer", "Best air fryers of 2026"),
+    _topic("nintendo switch 2", "Switch 2 restock at Walmart"),
+])
+def test_product_topics_are_kept(topic):
+    assert trends.gtrends_noise(topic) is None
+
+
+def test_words_match_whole_words_without_accents_or_case():
+    assert trends.gtrends_noise(_topic("matcha latte", "Matcha prices climb")) is None        # pas « match »
+    assert trends.gtrends_noise(_topic("METEO Genève", "x")) == "météo"
+    assert trends.gtrends_noise(_topic("Décès", "x")) == "décès ou accident"
+
+
+def test_prefilter_drops_noise_topics_before_the_llm_and_says_why(capsys):
+    database.init_database()
+    noise = {**_gt_post("gtrends:us:weather", "US", 20000), "title": "weather nyc", "text": "Rain ahead"}
+    product = {**_gt_post("gtrends:us:fryer", "US", 500), "title": "air fryer", "text": "Best air fryers"}
+    other = _post("reddit:1", points=500)
+    kept = [p["id"] for p in trends.prefilter([noise, product, other], now=NOW)]
+    assert kept == ["reddit:1", "gtrends:us:fryer"]
+    out = capsys.readouterr().out
+    assert "🚫 Google Trends sans produit, écartés avant le LLM: 1 (météo: 1)" in out
+    assert not database.is_seen(trends.SEEN_PREFIX + "gtrends:us:weather")   # rien de stocké: rejugé gratuitement
+
+
+def test_noise_filter_only_applies_to_google_trends():
+    database.init_database()
+    reddit = {**_post("reddit:storm", points=500), "title": "Storm-proof umbrella", "text": "weather"}
+    assert [p["id"] for p in trends.prefilter([reddit], now=NOW)] == ["reddit:storm"]
