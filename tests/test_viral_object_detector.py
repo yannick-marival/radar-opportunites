@@ -27,15 +27,25 @@ def _m(**extra):
 
 # --- Détecteur ----------------------------------------------------------------
 
-@pytest.mark.parametrize("age", [None, -1, 120.1, 500, "x", float("nan")])
-def test_freshness_lock(age):
+@pytest.mark.parametrize("age", [720.1, 1000])
+def test_freshness_lock_rejects_only_known_ages_over_30_days(age):
     result = detect(_m(age_hours=age, likes=50000, top_comments=["link?", "price?"]))
-    assert result.is_candidate is False and "âge" in result.reason
+    assert result.is_candidate is False and result.reason == "plus de 720 h"
 
 
-@pytest.mark.parametrize("age", [0, 72, 120])
+@pytest.mark.parametrize("age", [0, 72, 120, 500, 720])
 def test_freshness_bounds_are_inclusive(age):
     assert detect(_m(age_hours=age, top_comments=["link?", "price?"])).is_candidate
+
+
+@pytest.mark.parametrize("age", [None, -1, "x", float("nan"), float("inf")])
+def test_unknown_or_invalid_age_is_kept_without_speed_signal(age):
+    # 2026-12-01: une date absente des métadonnées Apify n'est plus un motif de rejet
+    asked = detect(_m(age_hours=age, likes=50000, comments_count=50000, top_comments=["link?"]))
+    assert asked.is_candidate and "virale" not in asked.reason and "Early-Bird" not in asked.reason
+    # sans âge, la vitesse ne compte pas: une vidéo très likée mais muette reste écartée
+    silent = detect(_m(age_hours=age, likes=50000, shares=0, saves=0, comments_count=50000))
+    assert silent.is_candidate is False and silent.velocity_per_hour == 0
 
 
 @pytest.mark.parametrize("caption", ["Breaking news: accident on the A1", "Best goals highlights",
@@ -62,10 +72,10 @@ def test_bot_lock():
     (4000, 480, True, False),     # 400 likes/h, 12 %
     (4000, 479, False, False),    # 11,98 %
     (8000, 4000, True, False),    # 800 likes/h, 50 %: virale, jamais Early-Bird
-    (3990, 1000, False, True),    # 399 likes/h: Early-Bird si >= 25 %
-    (500, 125, False, True),      # 50 likes/h, 25 %
-    (490, 200, False, False),     # 49 likes/h
-    (500, 124, False, False),     # 24,8 %
+    (3990, 600, False, True),     # 399 likes/h: Early-Bird si >= 15 %
+    (200, 30, False, True),       # 20 likes/h, 15 %
+    (190, 100, False, False),     # 19 likes/h
+    (200, 29, False, False),      # 14,5 %
 ])
 def test_viral_and_early_bird_thresholds(likes, engagement, viral, early):
     # engagement en commentaires: le signal « partages » (>= 8 %) reste hors jeu
@@ -79,20 +89,32 @@ def test_viral_and_early_bird_thresholds(likes, engagement, viral, early):
 
 def test_one_buyer_question_is_enough_counted_once_per_comment():
     quiet = dict(likes=10, shares=0, saves=0, comments_count=2)
-    assert detect(_m(**quiet, top_comments=["so cute", "I need it"])).is_candidate is False
+    assert detect(_m(**quiet, top_comments=["so cute", "nice"])).is_candidate is False
     single = detect(_m(**quiet, top_comments=["link? price? where to buy?"]))
     assert single.is_candidate and single.curiosity_hits == 1 and single.confidence == CONFIDENCE_MEDIUM
     assert detect(_m(**quiet, top_comments=["Link please", "how much??", "so cute"])).curiosity_hits == 2
     assert detect(_m(**quiet, top_comments=["c'est quoi le lien ?", "combien ?"])).curiosity_hits == 2
 
 
-@pytest.mark.parametrize("shares, kept", [(80, True), (79, False)])
-def test_share_ratio_of_8_percent_is_a_signal(shares, kept):
-    # 100 likes/h et 7,9-8 % de propagation: ni virale ni Early-Bird, aucune question
+@pytest.mark.parametrize("shares, kept", [(50, True), (49, False)])
+def test_share_ratio_of_5_percent_is_a_signal(shares, kept):
+    # 100 likes/h et 4,9-5 % de propagation: ni virale ni Early-Bird, aucune question
     result = detect(_m(likes=1000, shares=shares, saves=0, comments_count=0))
     assert result.is_candidate is kept
     if kept:
-        assert result.reason == "8% de partages par like"
+        assert result.reason == "5% de partages par like"
+
+
+@pytest.mark.parametrize("comment", ["I need it!!", "want it", "just ordered mine", "got mine yesterday",
+                                     "j'en veux un", "je veux ça", "commandé !"])
+def test_declared_purchase_intent_counts_as_buyer_curiosity(comment):
+    assert detect(_m(likes=10, shares=0, saves=0, comments_count=1, top_comments=[comment])).curiosity_hits == 1
+
+
+def test_loosened_thresholds_of_2026_12_01():
+    import viral_object_detector as v
+    assert (v.MAX_AGE_HOURS, v.EARLY_MIN_LIKES_PER_HOUR, v.EARLY_MIN_RATIO, v.MIN_SHARE_RATIO) == (720, 20, 0.15, 0.05)
+    assert (v.VIRAL_MIN_LIKES_PER_HOUR, v.VIRAL_MIN_RATIO, v.MIN_CURIOSITY_HITS) == (400, 0.12, 1)
 
 
 def test_confidence_and_score_with_marketplace_bonus():
@@ -127,13 +149,15 @@ def test_presort_runs_after_prefilter_and_before_the_llm(capsys):
     database.init_database()
     posts = [_post("tiktok:1", ["link?", "price?"]), _post("tiktok:2", ["link?"]),
              _post("tiktok:3", ["link?", "price?"], caption="Breaking news gadget"),
-             _post("tiktok:4", ["link?", "price?"], created=NOW - timedelta(days=6)),
-             _post("tiktok:5", ["I need it"])]
+             _post("tiktok:4", ["link?", "price?"], created=NOW - timedelta(days=6)),   # gardée depuis 2026-12-01
+             _post("tiktok:5", ["need this"], created=None),                            # sans date: gardée
+             _post("tiktok:6", ["so cute, need"])]                                     # pas une question
     kept = ecommerce.viral_presort(ecommerce.prefilter(posts, now=NOW))
-    assert [p["id"] for p in kept] == ["tiktok:1", "tiktok:2"]
+    assert [p["id"] for p in kept] == ["tiktok:1", "tiktok:2", "tiktok:4", "tiktok:5"]
     assert kept[0]["confidence"] == CONFIDENCE_MEDIUM and kept[0]["math_score"] == 2.0
     out = capsys.readouterr().out
-    assert "🎯 Pré-tri viral: 2 gardée(s) sur 5" in out and "bruit" in out and "âge" in out
+    assert "🎯 Pré-tri viral: 4 gardée(s) sur 6" in out and "bruit" in out
+    assert "sans date (gardées): 1" in out
 
 
 def test_presorted_out_videos_cost_no_llm_call(monkeypatch, apify, telegram):
@@ -141,7 +165,7 @@ def test_presorted_out_videos_cost_no_llm_call(monkeypatch, apify, telegram):
     video = _video("7000000000000000001")
     video["createTimeISO"] = (datetime.now(timezone.utc) - timedelta(hours=5)).isoformat()
     # « need » est un signal d'achat du pré-filtre, mais pas une question d'acheteur
-    apify(videos=[video], comments={"c7000000000000000001": [{"text": "I need it"}]})
+    apify(videos=[video], comments={"c7000000000000000001": [{"text": "so cute, need"}]})
     calls = []
     monkeypatch.setattr(LLMClient, "qualify_product", lambda self, text, rejected=None: calls.append(text))
     telegram()

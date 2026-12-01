@@ -4,17 +4,19 @@ pipeline --ecommerce APRÈS ecommerce.prefilter() et AVANT le QUALIFIER Groq: un
 écartée ici ne coûte aucun token.
 
 Règles, dans cet ordre (la première qui rejette l'emporte):
-1. Fraîcheur: 0 <= âge <= 120 h (5 jours). Âge inconnu ou négatif (date dans le futur): rejet.
+1. Fraîcheur: rejet seulement si l'âge est connu et > 720 h (30 jours). Âge inconnu ou
+   invalide (absent, négatif, NaN): gardé, sans signal de vitesse (virale / Early-Bird).
 2. Bruit: légende d'actualité, sport, concert, prank, mème, politique, guerre...
    (NOISE_PATTERNS, mots entiers, sans casse): ce n'est pas un objet à vendre.
 3. Anti-bots: >= 50 000 vues sans aucun partage, enregistrement ni commentaire: rejet.
 4. Candidate si au moins UN signal:
    - virale: likes par heure >= 400 et propagation >= 12 %;
-   - Early-Bird: 50 <= likes par heure < 400 et propagation >= 25 %;
-   - curiosité acheteuse: >= 1 commentaire qui pose une question d'achat;
-   - partages: partages / likes >= 8 %.
+   - Early-Bird: 20 <= likes par heure < 400 et propagation >= 15 %;
+   - curiosité acheteuse: >= 1 commentaire qui pose une question d'achat ou dit en vouloir;
+   - partages: partages / likes >= 5 %.
    propagation = (partages + enregistrements + commentaires) / likes.
-   Assoupli le 2026-11-27 (72 h et 2 questions: 1 vidéo gardée sur 25 sur un vrai run).
+   Assoupli le 2026-11-27 (72 h et 2 questions: 1 vidéo gardée sur 25 sur un vrai run), puis
+   le 2026-12-01 (120 h, Early-Bird 50 likes/h et 25 %, partages 8 %: 2 vidéos sur 24).
    Bonus (score seulement): marketplace citée (temu, amazon, aliexpress, shein, tiktok shop).
 
 Confiance « Élevée » si un signal de vitesse (virale ou Early-Bird) ET la curiosité
@@ -26,14 +28,14 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional
 
-MAX_AGE_HOURS = 120.0
+MAX_AGE_HOURS = 720.0
 BOT_MIN_VIEWS = 50_000
 VIRAL_MIN_LIKES_PER_HOUR = 400.0
 VIRAL_MIN_RATIO = 0.12
-EARLY_MIN_LIKES_PER_HOUR = 50.0
-EARLY_MIN_RATIO = 0.25
+EARLY_MIN_LIKES_PER_HOUR = 20.0
+EARLY_MIN_RATIO = 0.15
 MIN_CURIOSITY_HITS = 1
-MIN_SHARE_RATIO = 0.08
+MIN_SHARE_RATIO = 0.05
 
 CONFIDENCE_HIGH = "Élevée"
 CONFIDENCE_MEDIUM = "Moyenne"
@@ -49,7 +51,10 @@ CURIOSITY_PATTERNS = ["where to buy", "where can i buy", "where did you get", "w
                       "link", "links", "how much", "price", "prices", "what is this called",
                       "what's it called", "name of", "need this", "need one", "want one", "want this",
                       "où acheter", "où l'acheter", "lien", "le lien", "combien", "prix", "c'est quoi",
-                      "ça s'appelle"]
+                      "ça s'appelle",
+                      # envie d'achat déclarée (ajouté le 2026-12-01)
+                      "need it", "want it", "ordered",
+                      "got mine", "add to cart", "j'en veux", "je veux", "commandé"]
 
 MARKETPLACES = ["temu", "amazon", "aliexpress", "shein", "tiktok shop"]
 
@@ -123,8 +128,10 @@ def detect_viral_object_bulletproof(post: SocialPostMetrics) -> ViralObjectResul
         age = float(raw_age) if raw_age is not None else None
     except (TypeError, ValueError):
         age = None
-    if age is None or not math.isfinite(age) or age < 0 or age > MAX_AGE_HOURS:
-        return _reject(f"âge hors de 0-{MAX_AGE_HOURS:.0f} h ou inconnu")
+    if age is not None and (not math.isfinite(age) or age < 0):
+        age = None  # date invalide ou dans le futur: traitée comme inconnue
+    if age is not None and age > MAX_AGE_HOURS:
+        return _reject(f"plus de {MAX_AGE_HOURS:.0f} h")
 
     noise = noise_word(caption)
     if noise:
@@ -135,7 +142,7 @@ def detect_viral_object_bulletproof(post: SocialPostMetrics) -> ViralObjectResul
     if views >= BOT_MIN_VIEWS and engagement == 0:
         return _reject(f"{views:.0f} vues sans partage, enregistrement ni commentaire (bots)")
 
-    velocity = likes / max(age, 1.0)
+    velocity = likes / max(age, 1.0) if age is not None else 0.0  # âge inconnu: pas de vitesse
     ratio = engagement / likes if likes else 0.0
     comments = getattr(post, "top_comments", None) or []
     hits = curiosity_hits(comments if isinstance(comments, (list, tuple)) else [comments])

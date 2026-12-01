@@ -159,7 +159,7 @@ def test_tiktok_actor_input_is_economical(apify):
         "searchQueries": ["tiktok made me buy it", "cool gadgets you need", "didnt know i needed",
                           "problem solving products"],
         "searchSection": "/video",
-        "videoSearchDateFilter": "PAST_WEEK",
+        "videoSearchDateFilter": "PAST_MONTH",
         "resultsPerPage": 10,
         "commentsPerPost": 5,
         "shouldDownloadVideos": False, "shouldDownloadCovers": False,
@@ -311,16 +311,17 @@ def test_prefilter_keeps_only_new_recent_posts_with_one_signal(capsys):
         _post("tiktok:ok"),
         _post("tiktok:ok"),                                  # doublon dans le même run
         _post("tiktok:seen"), _post("tiktok:stored"),
-        _post("tiktok:old", days_old=8),
+        _post("tiktok:old", days_old=31),
+        _post("tiktok:month", days_old=29),                  # gardée depuis le 2026-12-01
         _post("tiktok:quiet", comments=("so cute",)),
         _post("tiktok:one", comments=("link?",)),
         _post("tiktok:compil", caption="20 Amazon finds you need"),
     ]
     kept = ecommerce.prefilter(posts, now=NOW)
-    assert [p["id"] for p in kept] == ["tiktok:ok", "tiktok:one"]
-    assert [p["buy_signals"] for p in kept] == [2, 1]
+    assert [p["id"] for p in kept] == ["tiktok:ok", "tiktok:month", "tiktok:one"]
+    assert [p["buy_signals"] for p in kept] == [2, 2, 1]
     out = capsys.readouterr().out
-    assert "déjà vues: 3" in out and "plus de 7 jours: 1" in out and "compilations: 1" in out
+    assert "déjà vues: 3" in out and "plus de 30 jours: 1" in out and "compilations: 1" in out
     assert "moins de 1 signal(aux) d'achat en commentaires: 1" in out
 
 
@@ -335,7 +336,7 @@ def test_min_buy_signals_is_configurable(monkeypatch, capsys):
 
 
 def test_prefilter_settings():
-    assert config.ECOMMERCE_MIN_BUY_SIGNALS == 1 and config.ECOMMERCE_MAX_AGE_DAYS == 7
+    assert config.ECOMMERCE_MIN_BUY_SIGNALS == 1 and config.ECOMMERCE_MAX_AGE_DAYS == 30
     assert config.ECOMMERCE_MAX_COMMENTS == 5 and config.ECOMMERCE_MAX_CHARGE_USD == 0.50
     assert set(config.ECOMMERCE_BUY_SIGNALS) == {"link", "where to buy", "buy", "price", "amazon", "lien",
                                                  "acheter", "prix", "need this", "want", "how much",
@@ -993,7 +994,7 @@ def test_old_cap_variable_is_reported_as_ignored(apify, monkeypatch, capsys):
 # --- Vidéos récentes, volume et coût estimé -----------------------------------
 
 def test_search_settings_and_env_overrides():
-    assert config.ECOMMERCE_SEARCH_DATE_FILTER == "PAST_WEEK"
+    assert config.ECOMMERCE_SEARCH_DATE_FILTER == "PAST_MONTH"
     assert config.ECOMMERCE_SEARCH_DATE_FILTER in config.TIKTOK_SEARCH_DATE_FILTERS
     assert _config_value("ECOMMERCE_SEARCH_QUERIES", ECOMMERCE_SEARCH_QUERIES=" car gadget , ,desk ") == \
         "['car gadget', 'desk']"

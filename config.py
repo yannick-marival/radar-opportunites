@@ -150,10 +150,12 @@ ECOMMERCE_SEARCH_QUERIES = [
 ]
 TIKTOK_SEARCH_DATE_FILTERS = ("ALL_TIME", "PAST_24_HOURS", "PAST_WEEK", "PAST_MONTH", "LAST_3_MONTHS",
                               "LAST_6_MONTHS")  # valeurs du schéma d'entrée de l'Actor
-ECOMMERCE_SEARCH_DATE_FILTER = os.getenv("ECOMMERCE_SEARCH_DATE_FILTER") or "PAST_WEEK"
+ECOMMERCE_SEARCH_DATE_FILTER = os.getenv("ECOMMERCE_SEARCH_DATE_FILTER") or "PAST_MONTH"
 ECOMMERCE_RESULTS_PER_QUERY = int(os.getenv("ECOMMERCE_RESULTS_PER_QUERY") or "10")  # resultsPerPage
 ECOMMERCE_MAX_COMMENTS = int(os.getenv("ECOMMERCE_MAX_COMMENTS") or "5")  # commentsPerPost
-ECOMMERCE_MAX_AGE_DAYS = 7           # posts de moins de 7 jours (filtre Python sur createTimeISO)
+# Fenêtre élargie de 7 à 30 jours le 2026-12-01 (run 46625316050: 2 vidéos analysées sur 24).
+# Seules les vidéos dont la date est connue et plus ancienne sont écartées: date absente = gardée.
+ECOMMERCE_MAX_AGE_DAYS = 30          # filtre Python sur createTimeISO
 # Prix par événement de clockworks/tiktok-scraper (pricingInfo du run du 2026-11-24, en $):
 # l'estimation du coût d'un run en dépend. Les commentaires coûtent le plus cher: 323
 # commentaires = 0,40 $ sur un run de 0,50 $.
