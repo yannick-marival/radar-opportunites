@@ -54,7 +54,12 @@ CURIOSITY_PATTERNS = ["where to buy", "where can i buy", "where did you get", "w
                       "ça s'appelle",
                       # envie d'achat déclarée (ajouté le 2026-12-01)
                       "need it", "want it", "ordered",
-                      "got mine", "add to cart", "j'en veux", "je veux", "commandé"]
+                      "got mine", "add to cart", "j'en veux", "je veux", "commandé",
+                      # redirection lien / bio (ajouté le 2026-12-01)
+                      "lien stp", "lien svp", "ou acheter", "c'est où", "sur amazon", "référence",
+                      "lien en bio", "dans ma bio", "en bio", "sur mon profil", "commente",
+                      "link please", "link plz", "where from", "amazon link", "drop the link", "send link",
+                      "need the link", "link in bio", "in my bio", "check bio", "comment"]
 
 MARKETPLACES = ["temu", "amazon", "aliexpress", "shein", "tiktok shop"]
 

@@ -338,3 +338,16 @@ def test_llama_prices_are_known(monkeypatch):
     assert MODEL_PRICES_PER_M[("groq", "qwen/qwen3.8-27b")] == (0.80, 4.00)   # déjà présent, inchangé
     monkeypatch.setenv("QUALIFIER_PROVIDERS", "groq:llama-3.3-70b-versatile,groq:llama-3.1-8b-instant")
     LLMClient()   # aucun UnpricedModelError au démarrage
+
+
+LINK_BIO_FR = ["lien", "le lien", "lien stp", "lien svp", "où acheter", "ou acheter", "c'est où", "sur amazon",
+               "référence", "lien en bio", "dans ma bio", "en bio", "sur mon profil", "commente"]
+LINK_BIO_EN = ["link", "link please", "link plz", "where to buy", "where did you get", "where from", "amazon link",
+               "drop the link", "send link", "need the link", "link in bio", "in my bio", "check bio", "comment"]
+
+
+@pytest.mark.parametrize("expression", LINK_BIO_FR + LINK_BIO_EN)
+def test_link_and_bio_redirections_count_as_buyer_curiosity(expression):
+    # 2026-12-01: redirections lien / bio, FR et EN, dans une phrase et sans casse
+    comment = f"Trop bien, {expression.upper()} ?"
+    assert detect(_m(likes=10, shares=0, saves=0, comments_count=1, top_comments=[comment])).curiosity_hits == 1
