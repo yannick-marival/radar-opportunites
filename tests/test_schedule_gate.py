@@ -2,6 +2,7 @@
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -308,3 +309,31 @@ def test_cli_key_from_argument_or_environment(monkeypatch):
     monkeypatch.delenv("DB_ENCRYPTION_KEY")
     with pytest.raises(SystemExit):
         encrypt_db.cli_key()
+
+
+def _run_trigger(tmp_path, fails):
+    """Lance trigger_radar.sh avec un faux gh qui échoue `fails` fois puis réussit."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    counter = tmp_path / "calls"
+    fake = bin_dir / "gh"
+    fake.write_text('#!/usr/bin/env bash\n'
+                    f'n=$(( $(cat "{counter}" 2>/dev/null || echo 0) + 1 )); echo $n > "{counter}"\n'
+                    f'[ $n -gt {fails} ] && exit 0\n'
+                    'echo "error connecting to api.github.com" >&2; exit 1\n')
+    fake.chmod(0o755)
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path), "RADAR_TRIGGER_DELAY": "0"}
+    proc = subprocess.run(["bash", os.path.join(ROOT, "trigger_radar.sh"), "ecommerce"], env=env)
+    log = (tmp_path / ".local/state/radar-trigger.log").read_text(encoding="utf-8")
+    return proc.returncode, int(counter.read_text()), log
+
+
+def test_trigger_retries_long_enough_when_network_is_late(tmp_path):
+    # 01.12.2026: réseau absent pendant plus de 3 essais au réveil du PC
+    code, calls, log = _run_trigger(tmp_path, fails=5)
+    assert code == 0 and calls == 6 and "lancé (essai 6)" in log
+
+
+def test_trigger_gives_up_after_15_attempts(tmp_path):
+    code, calls, log = _run_trigger(tmp_path, fails=99)
+    assert code == 1 and calls == 15 and "abandon après 15 essais" in log

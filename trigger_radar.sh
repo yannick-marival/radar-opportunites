@@ -21,13 +21,18 @@ esac
 mkdir -p "$(dirname "$LOG")"
 log() { printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$mode" "$*" >> "$LOG"; }
 
-# Le réseau peut manquer quelques secondes au réveil du PC: 3 essais.
-for attempt in 1 2 3; do
+# Au réveil du PC, le réseau peut manquer plusieurs minutes: 3 essais en 3 min
+# n'ont pas suffi les 30.11 et 01.12.2026. On réessaie pendant environ 15 min.
+ATTEMPTS="${RADAR_TRIGGER_ATTEMPTS:-15}"
+DELAY="${RADAR_TRIGGER_DELAY:-60}"
+
+for attempt in $(seq 1 "$ATTEMPTS"); do
   if out=$(gh workflow run radar.yml -R "$REPO" -f mode="$mode" 2>&1); then
     log "lancé (essai $attempt)"
     exit 0
   fi
-  log "échec essai $attempt: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"
-  [ "$attempt" -lt 3 ] && sleep 60
+  log "échec essai $attempt/$ATTEMPTS: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"
+  [ "$attempt" -lt "$ATTEMPTS" ] && sleep "$DELAY"
 done
+log "abandon après $ATTEMPTS essais"
 exit 1
